@@ -104,12 +104,8 @@ func (c *Core) newRunner() *runner.Runner {
 					env[k] = v
 				}
 			},
-			Started: c.botStarted,
-			Stopping: func(ctx context.Context, b runner.Bot) {
-				for _, fn := range c.onStopping {
-					fn(ctx, b)
-				}
-			},
+			Started:  c.botStarted,
+			Stopping: c.botStopping,
 		},
 	})
 }
@@ -132,6 +128,12 @@ func (c *Core) botStarted(ctx context.Context, b runner.Bot) {
 		fn(ctx, b)
 	}
 	go c.FlushDeferred(context.Background(), b.ID)
+}
+
+func (c *Core) botStopping(ctx context.Context, b runner.Bot) {
+	for _, fn := range c.onStopping {
+		fn(ctx, b)
+	}
 }
 
 func runnerError(err error) error {
@@ -163,8 +165,15 @@ func (c *Core) StopBot(ctx context.Context, id int64) error {
 	return c.Runner.Stop(ctx, id)
 }
 
-// RestartBot is stop + start.
+// RestartBot replaces the process while the edge keeps accepting updates.
 func (c *Core) RestartBot(ctx context.Context, id int64) error {
+	ctx, unlock, err := c.lockDeploy(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	ctx, finish := c.restartWebhook(ctx, id)
+	defer finish()
 	if err := c.StopBot(ctx, id); err != nil {
 		return err
 	}

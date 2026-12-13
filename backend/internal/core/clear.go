@@ -22,6 +22,8 @@ func (c *Core) ClearBot(ctx context.Context, id int64) error {
 		return err
 	}
 	defer unlock()
+	ctx, finish := c.restartWebhook(ctx, id)
+	defer finish()
 	configCtx, unlockConfig, err := c.ConfigGuard.Lock(ctx)
 	if err != nil {
 		return err

@@ -144,13 +144,51 @@ func (c *Core) runningBots() []int64 {
 	return ids
 }
 
+type restartWebhookKey struct{}
+
+// The webhook belongs to the edge, so a process restart or a data clear
+// need not disconnect Telegram. Scope this to the bot and this operation.
+// An explicit request to discard queued updates still needs the old cycle.
+func (c *Core) restartWebhook(ctx context.Context, id int64) (context.Context, func()) {
+	if !c.Runner.IsRunning(id) || c.dropPending(ctx, id) {
+		return ctx, func() {}
+	}
+	ctx = context.WithValue(ctx, restartWebhookKey{}, id)
+	return ctx, func() {
+		// If clearing or starting failed, finish the stop even if the
+		// original request timed out.
+		if !c.Runner.IsRunning(id) {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			c.DeleteWebhook(cleanup, id)
+		}
+	}
+}
+
+func (c *Core) webhookMatches(ctx context.Context, id int64) bool {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	tok, err := c.Token(ctx, id)
+	if err != nil {
+		return false
+	}
+	info, err := c.TG.GetWebhookInfo(ctx, tok)
+	return err == nil && info.URL == c.WebhookURL(id)
+}
+
 func (c *Core) registerWebhooks() {
 	c.onStarted = append(c.onStarted, func(ctx context.Context, b runner.Bot) {
+		if ctx.Value(restartWebhookKey{}) == b.ID && c.webhookMatches(ctx, b.ID) {
+			return
+		}
 		c.SetWebhook(ctx, b.ID)
 	})
 	// Only an owner's stop removes the webhook; a core shutdown leaves it,
 	// and the edge answers while the core is away.
 	c.onStopping = append(c.onStopping, func(ctx context.Context, b runner.Bot) {
+		if ctx.Value(restartWebhookKey{}) == b.ID {
+			return
+		}
 		c.DeleteWebhook(ctx, b.ID)
 	})
 	c.Mux.Handle("webhook.info", wire.Func(func(ctx context.Context, _ *wire.Conn, id int64) (WebhookState, error) {
