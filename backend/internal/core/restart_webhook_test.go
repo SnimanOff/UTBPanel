@@ -37,7 +37,9 @@ func TestWebhookAcrossRestarts(t *testing.T) {
 	if err := os.Remove(bin); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := exec.Command("go", "build", "-o", bin, "../runner/testdata/testbot").CombinedOutput(); err != nil {
+	// The package is fixed and bin is a fixture path under t.TempDir().
+	cmd := exec.Command("go", "build", "-o", bin, "../runner/testdata/testbot") // #nosec G204
+	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build test bot: %v\n%s", err, output)
 	}
 	if _, err := c.DB.W.Exec(`UPDATE bots SET current_version='v1' WHERE id=?`, b.ID); err != nil {
