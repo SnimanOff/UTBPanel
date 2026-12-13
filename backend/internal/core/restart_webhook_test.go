@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -14,8 +15,8 @@ import (
 )
 
 func TestWebhookAcrossRestarts(t *testing.T) {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		t.Skip("the bot fixture is a Linux amd64 executable")
+	if runtime.GOOS == "windows" {
+		t.Skip("the runner expects a Unix executable")
 	}
 	c := newCore(t)
 	c.Cfg.PublicAddr = "203.0.113.10"
@@ -36,8 +37,8 @@ func TestWebhookAcrossRestarts(t *testing.T) {
 	if err := os.Remove(bin); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(bin, linuxBot(t), 0o700); err != nil {
-		t.Fatal(err)
+	if output, err := exec.Command("go", "build", "-o", bin, "../runner/testdata/testbot").CombinedOutput(); err != nil {
+		t.Fatalf("build test bot: %v\n%s", err, output)
 	}
 	if _, err := c.DB.W.Exec(`UPDATE bots SET current_version='v1' WHERE id=?`, b.ID); err != nil {
 		t.Fatal(err)
