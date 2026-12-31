@@ -94,6 +94,8 @@ try {
   assert.equal(authPage.status(),200)
   await page.getByRole('heading',{name:'Подключить Codex'}).waitFor()
   await page.getByRole('button',{name:'Отмена'}).waitFor()
+  stage = 'scope disclosure before consent'
+  await page.getByText(/пользователях и платежах/).waitFor()
   assert.equal(updates.filter(e=>e.method==='mcpServer/oauthLogin/completed').length,0)
   stage = 'deny without signing'
   await page.getByRole('button',{name:'Отмена'}).click()

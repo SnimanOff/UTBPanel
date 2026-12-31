@@ -14,7 +14,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
-	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
@@ -138,14 +137,16 @@ func TestCodexNativeLogin(t *testing.T) {
 	for _, dir := range []string{"codex", "tmp", "profile", "local", "roaming"} {
 		must(os.Mkdir(filepath.Join(root, dir), 0700))
 	}
-	config := fmt.Sprintf(`mcp_oauth_credentials_store = "file"
+	snippet, err := os.ReadFile("../../docs/codex.toml")
+	must(err)
+	if strings.Count(string(snippet), "https://panel.example:9443/codex/mcp") != 1 {
+		t.Fatal("expected one example endpoint")
+	}
+	config := `mcp_oauth_credentials_store = "file"
 check_for_update_on_startup = false
 [analytics]
 enabled = false
-[mcp_servers.utbpanel_direct]
-url = "%s/codex/mcp"
-default_tools_approval_mode = "prompt"
-`, listener.RP.Origin)
+` + strings.Replace(string(snippet), "https://panel.example:9443", listener.RP.Origin, 1)
 	must(os.WriteFile(filepath.Join(root, "codex", "config.toml"), []byte(config), 0600))
 	input, err := json.Marshal(map[string]any{"origin": listener.RP.Origin, "pin": base64.StdEncoding.EncodeToString(pin[:]), "credential": id, "fixture": fixture})
 	must(err)

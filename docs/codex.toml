@@ -1,0 +1,5 @@
+# Вставьте секцию в config.toml и замените демонстрационный адрес
+# адресом веб-панели. Сохраните путь /codex/mcp и HTTPS.
+[mcp_servers.utbpanel_direct]
+url = "https://panel.example:9443/codex/mcp"
+default_tools_approval_mode = "prompt"
