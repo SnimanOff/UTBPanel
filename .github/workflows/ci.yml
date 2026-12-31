@@ -103,5 +103,7 @@ jobs:
     needs: go
     steps:
       - uses: actions/checkout@v5
+      - name: check Codex activation with the installed Compose parser
+        run: sh deploy/test-update.sh --compose
       - name: update pipeline in docker compose
         run: sh backend/e2e/run.sh

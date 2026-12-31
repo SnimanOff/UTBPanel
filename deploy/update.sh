@@ -44,6 +44,106 @@ setenv() { # NAME VALUE
 
 has() { case ",$services," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 
+# A separate, explicit operation for an already installed version. A tag
+# release must never silently opt a server into a new authentication method.
+abort() { echo "update: $*" >&2; exit 1; }
+
+panel_up() { dc up -d --no-deps --no-build --pull never panel >/dev/null 2>&1; }
+
+restore_codex() {
+  result=$?
+  trap - EXIT HUP INT TERM
+  if [ "$result" -ne 0 ] && [ "$edited" = yes ]; then
+    log "restoring previous Codex settings"
+    cp -p "$scratch/env" .env && cp -p "$scratch/compose" docker-compose.yml ||
+      abort "could not restore settings; keep $scratch for recovery"
+    if [ "$restarted" = yes ]; then
+      panel_up || abort "settings restored but panel restart failed; keep $scratch"
+    fi
+  fi
+  rm -f "$scratch"/env "$scratch"/compose "$scratch"/before "$scratch"/after "$scratch"/config
+  rmdir "$scratch"
+  exit "$result"
+}
+
+probe_codex() {
+  # Resolve only the web listener locally, with normal HTTPS verification and
+  # the public Host/SNI. Never send a credential or follow a redirect.
+  code="$(curl -q -s --noproxy '*' --max-time 4 --resolve "$domain:$port:127.0.0.1" \
+    -o /dev/null -w '%{http_code}' "https://$domain:$port/codex/mcp")" || return 1
+  [ "$code" = "$expected" ] &&
+    [ "$(dc exec -T panel printenv TGPANEL_CODEX_MCP 2>/dev/null)" = "$flag" ]
+}
+
+change_codex() {
+  [ "$services" = panel ] || abort "select panel alone for Codex settings"
+  [ ! -L .env ] && [ ! -L docker-compose.yml ] && [ -z "${CODEX_MCP+x}" ] ||
+    abort "expected regular settings files without an exported CODEX_MCP"
+  [ "$(sed -n 's/^PANEL_VERSION=//p' .env)" = "$version" ] || abort "panel version mismatch"
+  cid="$(dc ps -q panel 2>/dev/null)"
+  [ -n "$cid" ] && [ "$(docker inspect -f '{{.Config.Image}}' "$cid" 2>/dev/null)" = "$image:$version" ] ||
+    abort "running panel image does not match the requested release"
+  command -v curl >/dev/null || abort "curl is required for the HTTPS check"
+  domain="$(dc exec -T panel printenv TGPANEL_DOMAIN 2>/dev/null)"
+  listen="$(dc exec -T panel printenv TGPANEL_WEB_LISTEN 2>/dev/null)"
+  port="${listen#:}"
+  case "$domain" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9.-]*) abort "invalid web domain" ;; esac
+  case "$port" in ''|*[!0-9]*) abort "invalid web port" ;; esac
+  [ "$listen" = ":$port" ] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || abort "invalid web listener"
+  [ "$(grep -Ec '^[[:space:]]*(export[[:space:]]+)?CODEX_MCP[[:space:]]*=' .env || :)" -le 1 ] ||
+    abort "duplicate CODEX_MCP"
+  if grep -Eq '^[[:space:]]*(export[[:space:]]+)?CODEX_MCP[[:space:]]*=' .env; then
+    grep -Eq '^CODEX_MCP=(true|false)$' .env || abort "custom CODEX_MCP syntax"
+  fi
+  scratch="$(mktemp -d ./.utb-codex.XXXXXXXX)"
+  edited=no
+  restarted=no
+  trap restore_codex EXIT
+  trap 'exit 1' HUP INT TERM
+  cp -p .env "$scratch/env"
+  cp -p docker-compose.yml "$scratch/compose"
+  dc config > "$scratch/config" 2>/dev/null || abort "invalid Compose configuration"
+  sed '/^ *TGPANEL_CODEX_MCP: /d' "$scratch/config" > "$scratch/before"
+  edited=yes
+  if ! grep -q 'TGPANEL_CODEX_MCP:' docker-compose.yml; then
+    # Only update the exact former panel stanza. Leave custom overrides alone.
+    [ "$(grep -Fxc '    command: ["panel", "serve"]' docker-compose.yml || :)" = 1 ] ||
+      abort "unrecognized panel configuration"
+    sed '/^    command: \["panel", "serve"\]$/a\
+    environment:\
+      <<: *env\
+      TGPANEL_CODEX_MCP: ${CODEX_MCP:-false}' "$scratch/compose" > docker-compose.yml
+  fi
+  if [ -n "$(tail -c 1 .env)" ]; then printf '\n' >> .env; fi
+  setenv CODEX_MCP "$flag"
+  dc config > "$scratch/config" 2>/dev/null || abort "invalid Codex configuration"
+  sed '/^ *TGPANEL_CODEX_MCP: /d' "$scratch/config" > "$scratch/after"
+  cmp -s "$scratch/before" "$scratch/after" || abort "settings outside Codex would change"
+  [ "$(grep -Ec '^ *TGPANEL_CODEX_MCP: ' "$scratch/config" || :)" = 1 ] &&
+    grep -Eq "^ *TGPANEL_CODEX_MCP: \"?$flag\"?$" "$scratch/config" || abort "Codex setting is overridden"
+  if ! probe_codex; then
+    restarted=yes
+    panel_up || abort "panel startup failed"
+    retries=15
+    until probe_codex; do
+      retries=$((retries - 1))
+      [ "$retries" -gt 0 ] || abort "HTTPS check failed"
+      sleep 1
+    done
+  fi
+  log "verified panel $version over HTTPS, CODEX_MCP=$flag"
+}
+
+operation="${3:-update}"
+case "$operation" in
+  update) ;;
+  codex-on|codex-off)
+    if [ "$operation" = codex-on ]; then flag=true; expected=401; else flag=false; expected=404; fi
+    change_codex </dev/null
+    exit 0 ;;
+  *) abort "unknown operation" ;;
+esac
+
 cp .env ".env.before-$version"
 log "pulling $image:$version"
 docker pull -q "$image:$version" >/dev/null

@@ -32,6 +32,11 @@ on:
         description: "Services to update"
         type: string
         default: "panel,core"
+      operation:
+        description: "Update images, or change Codex on the installed version (services must be panel)"
+        type: choice
+        options: [update, codex-on, codex-off]
+        default: update
 
 permissions:
   contents: read
@@ -67,6 +72,7 @@ jobs:
           PORT: ${{ vars.DEPLOY_PORT || '22' }}
           VERSION: ${{ inputs.version }}
           SERVICES: ${{ inputs.services || 'panel,core' }}
+          OPERATION: ${{ inputs.operation || 'update' }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           test -n "$HOST" && test -n "$USER" && test -n "$DIR" || { echo "::error::set DEPLOY_HOST, DEPLOY_USER and the DEPLOY_PATH variable"; exit 1; }
@@ -84,6 +90,16 @@ jobs:
             local quote="'" escaped="'\\''"
             printf "'%s'" "${1//"$quote"/"$escaped"}"
           }
+          case "$OPERATION" in
+            update) ;;
+            codex-on|codex-off)
+              test "$GITHUB_REF" = refs/heads/main && test "$SERVICES" = panel || {
+                echo "::error::Select main and the panel service alone"; exit 1;
+              }
+              ssh_ "cd $(shell_quote "$DIR") && sh -s -- $(shell_quote "$VERSION") panel $(shell_quote "$OPERATION")" < deploy/update.sh
+              exit 0 ;;
+            *) echo "::error::Invalid operation"; exit 1 ;;
+          esac
           # The job token reads the image even while the package is private;
           # it expires with the job, and the login is removed right after.
           printf '%s' "$GHCR_TOKEN" | ssh_ "docker login ghcr.io -u $(shell_quote "$GITHUB_ACTOR") --password-stdin >/dev/null"
@@ -95,5 +111,6 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           SERVICES: ${{ inputs.services || 'panel,core' }}
+          OPERATION: ${{ inputs.operation || 'update' }}
           STATUS: ${{ job.status }}
-        run: printf 'Deploy of %s (%s) — %s\n' "$VERSION" "$SERVICES" "$STATUS" >> "$GITHUB_STEP_SUMMARY"
+        run: printf '%s %s (%s) — %s\n' "$OPERATION" "$VERSION" "$SERVICES" "$STATUS" >> "$GITHUB_STEP_SUMMARY"

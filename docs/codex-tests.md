@@ -39,3 +39,17 @@ go test -count=1 -tags=codex_e2e -run '^TestCodexNativeLogin$' -v ./e2e
 До и после изменения проходили `TestWebListenerKeepsPrivateRoutesClosed`, `TestPendingActions`, `TestDirectUploadWithMCPToken`, `TestLevelsInEveryMode`, `TestPrivilegeEscalation`, `TestConfirmedConfigConflict`, `TestMCPGroupPolicyChecksCurrentScopeAndFiltersGlobalLists`, `TestMCPModesAreOwnerUIOnly`, `TestSecretsThroughMCP`, `TestStreamableToolsValidateInputsBindDevicesAndAuditReads`, `TestUntrustedFieldsAreWrapped`, `TestGeneratedCodeIsFresh`, `TestEveryOperationHasMCPLevel` и `TestRoutesMatchSpec`.
 
 Локальный прогон не проверяет доступность конкретного сервера, его сертификат, версию установленной панели или выданные в ней права.
+
+## Активация на старом Compose
+
+Проверки `sh deploy/test-update.sh` выполняются в изолированном каталоге. Вариант `sh deploy/test-update.sh --compose` использует установленный парсер Docker Compose. Изменение контейнеров, проверка HTTP и обращения к реестру в обоих вариантах имитируются.
+
+| Тест | До правки | Результат после правки |
+| --- | --- | --- |
+| `testNormalRelease` | Проходил | Обычное обновление сохраняет настройки, без включения Codex |
+| `testWorkflowIsExplicit` | Отсутствовал явный режим | Доступны команды включения и отключения, основная операция по умолчанию сохранена |
+| `testOldCompose`, `testStreamedDeploy` | Сценарий игнорировал третий аргумент, Compose остался старым | Установлен только флаг панели, в том числе при передаче через stdin, сохранены порты |
+| `testRepeatAndDisable` | Каждый запуск пересоздавал контейнер без смены флага | Повторный запуск ничего не перезапускает, выключение применяет один раз |
+| `testWrongVersion`, `testWrongRunningImage`, `testWrongService`, `testInvalidChoice` | Начиналось обычное обновление | При несоответствии версии, образа, сервиса или операции изменения запрещены |
+| `testUnrecognisedConfiguration`, `testOnlyFlagMayChange`, `testDuplicateSetting`, `testUnusableDomain` | Проверок на неоднозначные настройки не было | Посторонние изменения, нестандартный блок, дубликат и пустой домен отменяют операцию |
+| `testFailedStartRollsBack`, `testFailedProbeRollsBack` | Восстановление после сбоя не выполнялось | При ошибке запуска или проверки HTTPS восстанавливаются настройки и выполняется запуск прежнего контейнера |
