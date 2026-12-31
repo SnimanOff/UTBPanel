@@ -62,6 +62,9 @@
       {#each nav as n}
         <a href={n.href} use:link class:active={router.route.name === n.name} aria-current={router.route.name === n.name ? 'page' : undefined}>{n.label}</a>
       {/each}
+      {#if session.web}
+        <a href="/codex" use:link class:active={router.route.name === 'codex'} aria-current={router.route.name === 'codex' ? 'page' : undefined}>Codex</a>
+      {/if}
     </nav>
   </div>
   <div class="right">

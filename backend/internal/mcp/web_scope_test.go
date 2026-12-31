@@ -139,6 +139,7 @@ func TestWebApprovalRequiresLiveGrant(t *testing.T) {
 		t.Fatalf("unverified confirmation: state=%s writes=%d %v", a.State, n.Load(), err)
 	}
 }
+
 func TestWebWaitCannotOutliveScope(t *testing.T) {
 	s, _ := scopedService(t)
 	c := scopedCaller("manage")
@@ -165,6 +166,7 @@ func TestWebWaitCannotOutliveScope(t *testing.T) {
 		t.Error("a hidden group is still visible through wait_action")
 	}
 }
+
 func TestWebOwnerRechecksCurrentRoleAndBot(t *testing.T) {
 	for _, name := range []string{"same", "view", "removed", "revoked", "different", "off"} {
 		t.Run(name, func(t *testing.T) {
@@ -204,5 +206,67 @@ func TestWebOwnerRechecksCurrentRoleAndBot(t *testing.T) {
 				t.Fatalf("state=%s writes=%d %v", a.State, n.Load(), err)
 			}
 		})
+	}
+}
+
+func TestWebSDKCommandsUnderPolicy(t *testing.T) {
+	s, n := scopedService(t)
+	ctx := t.Context()
+	identity := scopedCaller("manage")
+	s.RecheckGrant = func(context.Context, string, string) (api.Caller, error) { return identity, nil }
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.ServeHTTP(w, r.WithContext(api.WithCaller(r.Context(), identity)))
+	}))
+	defer server.Close()
+	client := sdk.NewClient(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &sdk.StreamableClientTransport{Endpoint: server.URL + "/codex/mcp"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	call := func(name string, args map[string]any, denied bool) map[string]any {
+		t.Helper()
+		r, err := session.CallTool(ctx, &sdk.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.IsError != denied {
+			t.Fatalf("%s denied=%t", name, r.IsError)
+		}
+		m, _ := r.StructuredContent.(map[string]any)
+		return m
+	}
+	for _, bot := range []int{11, 33, 55} {
+		call("restart", map[string]any{"id": bot}, true)
+	}
+	if n.Load() != 0 {
+		t.Fatal("modified an inaccessible bot")
+	}
+	call("restart", map[string]any{"id": 22}, false)
+	if n.Load() != 1 {
+		t.Fatal("did not restart the authorized bot")
+	}
+	stop := call("stop", map[string]any{"id": 22}, false)
+	if stop["status"] != "pending" || n.Load() != 1 {
+		t.Fatal("stop bypassed owner approval")
+	}
+	id := stop["id"].(string)
+	result, err := s.Decide(ctx, id, true, "fixture-owner")
+	if err != nil || result.State != "done" || n.Load() != 2 {
+		t.Fatal("owner confirmation not applied once", err)
+	}
+	wait := map[string]any{"id": id, "timeout": 0}
+	if call("wait_action", wait, false)["status"] != "done" {
+		t.Fatal("no outcome")
+	}
+	for _, mode := range []string{"read", "off"} {
+		if _, err = s.DB.W.Exec("UPDATE groups SET mcp_mode=? WHERE id=2", mode); err != nil {
+			t.Fatal(err)
+		}
+		call("restart", map[string]any{"id": 22}, true)
+		call("wait_action", wait, mode == "off")
+	}
+	if n.Load() != 2 {
+		t.Fatal("executed after policy changed")
 	}
 }

@@ -14,6 +14,8 @@
   import AI from './routes/AI.svelte'
   import Access from './routes/Access.svelte'
   import Login from './routes/Login.svelte'
+  import CodexConsent from './routes/CodexConsent.svelte'
+  import CodexConnections from './routes/CodexConnections.svelte'
   import Invite from './routes/Invite.svelte'
 
   const titles: Record<string, string> = {
@@ -27,8 +29,9 @@
     notfound: 'Нет такой страницы',
   }
   const r = $derived(router.route)
-  // The invitation page works without a session.
-  if (router.route.name !== 'invite') session.load()
+  // OAuth consent uses its own passkey challenge, never the web session.
+  const consent = location.pathname === '/oauth/authorize'
+  if (!consent && router.route.name !== 'invite') session.load()
   const ready = $derived(session.loaded && !session.login)
   $effect(() => {
     if (ready) return live.use()
@@ -39,7 +42,9 @@
   })
 </script>
 
-{#if r.name === 'invite'}
+{#if consent}
+  <CodexConsent />
+{:else if r.name === 'invite'}
   <Invite token={r.token} />
 {:else if !session.loaded}
   <!-- checking the session -->
@@ -54,6 +59,8 @@
       <Home />
     {:else if r.name === 'bot'}
       {#key r.id}<Bot id={r.id} tab={r.tab} />{/key}
+    {:else if r.name === 'codex' && session.web}
+      <CodexConnections />
     {:else if session.limited}
       <Placeholder title="Эта страница недоступна" />
     {:else if r.name === 'keys'}

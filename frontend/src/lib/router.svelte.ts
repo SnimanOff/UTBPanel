@@ -9,6 +9,7 @@ export type Route =
   | { name: 'keys' }
   | { name: 'ai' }
   | { name: 'access' }
+  | { name: 'codex' }
   | { name: 'invite'; token: string }
   | { name: 'mini' }
   | { name: 'notfound' }
@@ -31,6 +32,7 @@ export function parse(path: string, search = ''): Route {
     case 'keys':
     case 'ai':
     case 'access':
+    case 'codex':
     case 'mini':
       return { name: parts[0] }
   }

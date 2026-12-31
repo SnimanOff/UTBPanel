@@ -245,3 +245,77 @@ func TestCodexPasskeyAndExpiry(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexSessionIsolationAndCleanup(t *testing.T) {
+	f := loginTest(t)
+	access, refresh := f.tokens(t)
+	ctx := t.Context()
+	sessionFromMCP := readJSON(t, f.mcp(access), 200)["serial"].(string)
+	other, invite, err := f.Store.Create(ctx, Access{Name: "second", AllBots: true, Role: RoleFull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred := f.cred
+	cred.ID = random(16)
+	if _, err := f.Store.Enroll(ctx, invite, other.ID, cred, "code", "other", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Store.Approve(ctx, cred.ID); err != nil {
+		t.Fatal(err)
+	}
+	cookie, err := f.Store.Session(ctx, cred.ID, other.ID, "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ck := CookieName + "=" + cookie
+	if m := readJSON(t, request(f.h, "GET", "/web/codex", "", "Cookie", ck), 200); len(m["connections"].([]any)) != 0 {
+		t.Fatal("other account sees grant")
+	}
+	path := "/web/codex/" + strings.TrimPrefix(sessionFromMCP, "codex:") + "/revoke"
+	if w := request(f.h, "POST", path, "{}", "Origin", testOrigin, "X-Panel", "1", "Content-Type", "application/json", "Cookie", ck); w.Code != 404 || f.mcp(access).Code != 200 {
+		t.Fatal("other account revoked grant")
+	}
+	if _, err := f.RecheckGrant(ctx, sessionFromMCP, ""); err != nil {
+		t.Fatal(err)
+	}
+	values := url.Values{"token": {refresh}, "client_id": {f.client}}
+	if w := request(f.h, "POST", "/oauth/revoke", values.Encode(), "Content-Type", "application/x-www-form-urlencoded"); w.Code != 200 || f.mcp(access).Code != 401 {
+		t.Fatal("OAuth revocation failed")
+	}
+	if _, err := f.RecheckGrant(ctx, sessionFromMCP, ""); err == nil {
+		t.Fatal("revoked grant still resolves")
+	}
+
+	next := f.grant(t)
+	if _, err := f.Store.DB.W.Exec("UPDATE web_mcp_grants SET code_until=1"); err != nil {
+		t.Fatal(err)
+	}
+	if f.exchange(next).Code != 400 {
+		t.Fatal("expired code accepted")
+	}
+	f.Store.Prune(ctx)
+	var count int
+	if err := f.Store.DB.R.QueryRow("SELECT COUNT(*) FROM web_mcp_grants").Scan(&count); err != nil || count != 0 {
+		t.Fatal("stale codes", count, err)
+	}
+}
+
+func TestCodexConcurrentRefresh(t *testing.T) {
+	f := loginTest(t)
+	_, refresh := f.tokens(t)
+	p := url.Values{"grant_type": {"refresh_token"}, "client_id": {f.client}, "refresh_token": {refresh}}
+	replies := make(chan *httptest.ResponseRecorder, 2)
+	for range 2 {
+		go func() { replies <- f.exchange(p) }()
+	}
+	a, b := <-replies, <-replies
+	if b.Code == 200 {
+		a, b = b, a
+	}
+	if a.Code != 200 || b.Code != 400 {
+		t.Fatalf("concurrent status %d/%d", a.Code, b.Code)
+	}
+	if f.mcp(readJSON(t, a, 200)["access_token"].(string)).Code != 401 {
+		t.Fatal("replay did not revoke the family")
+	}
+}
