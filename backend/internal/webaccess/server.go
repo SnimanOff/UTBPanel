@@ -44,6 +44,7 @@ type Service struct {
 	Pending func(ctx context.Context, name, code, ip string)
 	Log     *slog.Logger
 
+	codex *codexAccess
 	ops   map[string]string
 	mu    sync.Mutex
 	chals map[string]challenge
@@ -230,12 +231,22 @@ func (s *Service) Handler() http.Handler {
 	web.HandleFunc("POST /web/login/begin", s.loginBegin)
 	web.HandleFunc("POST /web/login/finish", s.loginFinish)
 	web.HandleFunc("POST /web/logout", s.logout)
+	if c := s.codex; c != nil {
+		web.HandleFunc("POST /web/codex/begin", c.consent)
+		web.HandleFunc("POST /web/codex/finish", c.consent)
+		web.HandleFunc("POST /web/codex/deny", c.consent)
+		web.HandleFunc("GET /web/codex", c.connections)
+		web.HandleFunc("POST /web/codex/{id}/revoke", c.connections)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		api.NoFraming(h)
 		h.Set("Strict-Transport-Security", "max-age=31536000")
 		if !s.host(r) {
 			api.WriteError(w, http.StatusMisdirectedRequest, "bad_host", "open the panel by its domain")
+			return
+		}
+		if s.codexRequest(w, r) {
 			return
 		}
 		if !s.csrf(w, r) {

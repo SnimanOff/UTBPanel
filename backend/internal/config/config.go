@@ -95,6 +95,7 @@ type Panel struct {
 	// trusted certificate, which the edge gets from Let's Encrypt).
 	Domain    string `yaml:"domain" env:"DOMAIN"`
 	WebListen string `yaml:"web_listen" env:"WEB_LISTEN"`
+	CodexMCP  bool   `yaml:"codex_mcp" env:"CODEX_MCP"`
 }
 
 func defaultCommon() Common {
@@ -408,6 +409,16 @@ func (c Core) Validate() error {
 // Validate checks panel settings.
 func (c Panel) Validate() error {
 	errs := []error{c.Common.validate(), validAddr("listen", c.Listen)}
+	if c.CodexMCP {
+		if err := validDomain(c.Domain); err != nil {
+			errs = append(errs, fmt.Errorf("codex_mcp requires a web domain: %w", err))
+		}
+		_, port, err := net.SplitHostPort(c.WebListen)
+		n, parseErr := strconv.ParseUint(port, 10, 16)
+		if err != nil || parseErr != nil || n == 0 {
+			errs = append(errs, errors.New("codex_mcp requires a valid web_listen port"))
+		}
+	}
 	if c.Dev {
 		errs = append(errs, validAddr("dev_addr", c.DevAddr))
 	}

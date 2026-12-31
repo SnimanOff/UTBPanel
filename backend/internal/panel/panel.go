@@ -371,7 +371,7 @@ func New(ctx context.Context, cfg config.Panel, log *slog.Logger) (*Panel, error
 	p.API.Mux.ServeMux.Handle("/mcp", mcpServer)
 	p.API.Use(mcpServer.Direct)
 	aidocs.Register(p.API.Mux)
-	if err := p.setupWebAccess(notes); err != nil {
+	if err := p.setupWebAccess(notes, mcpServer); err != nil {
 		_ = p.W.Close()
 		_ = p.DB.Close()
 		return nil, err
@@ -381,11 +381,15 @@ func New(ctx context.Context, cfg config.Panel, log *slog.Logger) (*Panel, error
 
 // setupWebAccess adds the passkey listener (with a domain) and the
 // owner's "Access" API (always: it explains that a domain is needed).
-func (p *Panel) setupWebAccess(notes *alerts.Service) error {
+func (p *Panel) setupWebAccess(notes *alerts.Service, mcpServer *mcp.Service) error {
 	st := &webaccess.Store{DB: p.DB}
 	web, err := webaccess.New(st, p.Cfg.Domain, p.Cfg.WebListen, p.API, api.Static(p.Cfg.WebDir), p.Log)
 	if err != nil {
 		return err
+	}
+	if p.Cfg.CodexMCP {
+		web.EnableCodex(mcpServer)
+		mcpServer.RecheckGrant = web.RecheckGrant
 	}
 	web.Cert = func(ctx context.Context) (*tls.Certificate, error) {
 		for _, conn := range p.EdgeSrv.Conns() {

@@ -196,3 +196,25 @@ func TestByteSize(t *testing.T) {
 		t.Errorf("print: %s", out)
 	}
 }
+
+func TestCodexMCPExplicitOptIn(t *testing.T) {
+	t.Setenv("TGPANEL_CONFIG", "")
+	t.Setenv("TGPANEL_DOMAIN", "")
+	t.Setenv("TGPANEL_CODEX_MCP", "false")
+	p := DefaultPanel()
+	if err := Load(&p, ""); err != nil || !strings.Contains(Print(p), "codex_mcp: false") {
+		t.Errorf("missing default-off flag: %v", err)
+	}
+	t.Setenv("TGPANEL_CODEX_MCP", "true")
+	if err := Load(&p, ""); err == nil {
+		t.Error("a web domain is required")
+	}
+	t.Setenv("TGPANEL_DOMAIN", "panel.example")
+	if err := Load(&p, ""); err != nil || !strings.Contains(Print(p), "codex_mcp: true") {
+		t.Errorf("missing explicit opt-in: %v", err)
+	}
+	t.Setenv("TGPANEL_WEB_LISTEN", "broken")
+	if err := Load(&p, ""); err == nil {
+		t.Error("invalid web listener")
+	}
+}

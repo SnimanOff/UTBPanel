@@ -433,6 +433,7 @@ func (s *Store) EndSession(ctx context.Context, token string) {
 // Prune drops expired sessions, invites and passkeys never approved.
 func (s *Store) Prune(ctx context.Context) {
 	now := time.Now()
+	_, _ = s.DB.W.ExecContext(ctx, `DELETE FROM web_mcp_grants WHERE expires_at <= ? OR (access_hash IS NULL AND code_until <= ?)`, now.Unix(), now.Unix())
 	_, _ = s.DB.W.ExecContext(ctx, `DELETE FROM web_sessions WHERE expires_at < ?`, now.Unix())
 	_, _ = s.DB.W.ExecContext(ctx, `DELETE FROM web_invites WHERE expires_at < ?`, now.Add(-7*24*time.Hour).Unix())
 	_, _ = s.DB.W.ExecContext(ctx, `DELETE FROM web_credentials WHERE approved = 0 AND created_at < ?`, now.Add(-PendingTTL).Unix())

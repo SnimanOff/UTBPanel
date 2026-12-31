@@ -46,6 +46,9 @@ services:
     <<: *common
     image: ${IMAGE:-ghcr.io/snimanoff/utbpanel}:${PANEL_VERSION:-latest}
     command: ["panel", "serve"]
+    environment:
+      <<: *env
+      TGPANEL_CODEX_MCP: ${CODEX_MCP:-false}
     user: "1002:1000"
     ports:
       - "443:443"
