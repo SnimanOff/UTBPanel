@@ -18,7 +18,14 @@ func TestPanelCodexWiring(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { p.W.Close(); p.DB.Close() })
+		t.Cleanup(func() {
+			if err := p.W.Close(); err != nil {
+				t.Error(err)
+			}
+			if err := p.DB.Close(); err != nil {
+				t.Error(err)
+			}
+		})
 		h, _ := p.API.Mux.Handler(httptest.NewRequest("GET", "/mcp", nil))
 		svc, ok := h.(*mcp.Service)
 		if !ok || svc.Groups != p.Bots.Groups || svc.Audit != p.Audit {

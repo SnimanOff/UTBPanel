@@ -35,6 +35,7 @@ func scopedService(t *testing.T) (*Service, *atomic.Int32) {
 	}
 	s.Groups = &bots.Groups{DB: db}
 	s.DB = db
+	s.RecheckGrant = func(context.Context, string, string) (api.Caller, error) { return scopedCaller("manage"), nil }
 	s.TestBotParents = func(context.Context) (map[int64]int64, error) { return map[int64]int64{55: 11}, nil }
 	s.TrialTargets = func(context.Context, int64) (int64, int64, error) { return 66, 66, nil }
 	return s, count
@@ -93,6 +94,13 @@ func TestWebScopeFiltersListsAndTrials(t *testing.T) {
 	}
 }
 
+func closeWebSession(t *testing.T, session *sdk.ClientSession) {
+	t.Helper()
+	if err := session.Close(); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestWebCatalogByRole(t *testing.T) {
 	s, _ := scopedService(t)
 	for _, role := range []string{"view", "manage"} {
@@ -107,7 +115,7 @@ func TestWebCatalogByRole(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer session.Close()
+			defer closeWebSession(t, session)
 			listed, err := session.ListTools(ctx, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -134,6 +142,7 @@ func TestWebApprovalRequiresLiveGrant(t *testing.T) {
 		t.Fatal("stop must first go to the owner", data)
 	}
 	// A restarted panel without the web integration cannot verify the saved grant.
+	s.RecheckGrant = nil
 	a, err := s.Decide(t.Context(), data["id"].(string), true, "owner")
 	if err != nil || a.State != "failed" || n.Load() != 0 {
 		t.Fatalf("unverified confirmation: state=%s writes=%d %v", a.State, n.Load(), err)
@@ -223,7 +232,7 @@ func TestWebSDKCommandsUnderPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer session.Close()
+	defer closeWebSession(t, session)
 	call := func(name string, args map[string]any, denied bool) map[string]any {
 		t.Helper()
 		r, err := session.CallTool(ctx, &sdk.CallToolParams{Name: name, Arguments: args})
@@ -268,5 +277,44 @@ func TestWebSDKCommandsUnderPolicy(t *testing.T) {
 	}
 	if n.Load() != 2 {
 		t.Fatal("executed after policy changed")
+	}
+}
+
+func TestWebCommandRechecksAfterQueue(t *testing.T) {
+	for _, mode := range []string{"valid", "revoked", "view", "lost_bot", "disabled"} {
+		t.Run(mode, func(t *testing.T) {
+			s, n := scopedService(t)
+			original := scopedCaller("manage")
+			live := scopedCaller("manage")
+			switch mode {
+			case "view":
+				live.Scope.Role = "view"
+			case "lost_bot":
+				delete(live.Scope.Bots, 22)
+			}
+			if mode != "disabled" {
+				s.RecheckGrant = func(ctx context.Context, serial, ip string) (api.Caller, error) {
+					if ctx.Value(&s.Groups.Guard) != true {
+						t.Error("grant checked before acquiring group lock")
+					}
+					if mode == "revoked" {
+						return api.Caller{}, context.Canceled
+					}
+					return live, nil
+				}
+			} else {
+				s.RecheckGrant = nil
+			}
+			// The authenticated HTTP request carries a snapshot. While it waited for
+			// the group lock the underlying grant may have changed.
+			result := s.call(api.WithCaller(t.Context(), original), s.ops["restart"], json.RawMessage(`{"id":22}`))
+			if mode == "valid" {
+				if result.IsError || n.Load() != 1 {
+					t.Fatal("valid restart denied")
+				}
+			} else if !result.IsError || n.Load() != 0 {
+				t.Fatal("stale authorization reached the bot")
+			}
+		})
 	}
 }

@@ -163,6 +163,15 @@ func (s *Service) call(ctx context.Context, op operation, raw json.RawMessage) *
 		}
 		defer unlock()
 	}
+	// A call may have waited for a prior command. Refresh after taking the
+	// group lock so a stale HTTP identity cannot start a new operation.
+	if webCaller(caller) {
+		current, ok := s.liveWebCaller(ctx, caller)
+		if !ok {
+			return s.denied(ctx, op, args, "forbidden: web authorization ended")
+		}
+		ctx = api.WithCaller(ctx, current)
+	}
 	if err := s.authorize(ctx, op, args); err != nil {
 		return s.denied(ctx, op, args, err.Error())
 	}

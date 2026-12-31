@@ -25,7 +25,11 @@ func testWeb(t *testing.T) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	log := slog.Default()
 	s, err := New(&Store{DB: db}, "panel.example", ":9443", api.New(nil, nil, log), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }), log)
 	if err != nil {
@@ -41,8 +45,12 @@ func enableWeb(t *testing.T, s *Service, h http.Handler) {
 
 func request(h http.Handler, method, path, body string, headers ...string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, testOrigin+path, strings.NewReader(body))
-	for i := 0; i < len(headers); i += 2 {
-		r.Header.Add(headers[i], headers[i+1])
+	for len(headers) >= 2 {
+		r.Header.Add(headers[0], headers[1])
+		headers = headers[2:]
+	}
+	if len(headers) != 0 {
+		panic("unpaired header in fixture")
 	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)

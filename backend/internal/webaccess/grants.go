@@ -267,7 +267,7 @@ func (c *codexAccess) connections(w http.ResponseWriter, r *http.Request) {
 		fail()
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	list := []map[string]any{}
 	for rows.Next() {
 		var id, role string
