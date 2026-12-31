@@ -8,7 +8,27 @@ import (
 	"strings"
 
 	spec "github.com/SnimanOff/UTBPanel/backend/api"
+	"github.com/SnimanOff/UTBPanel/backend/internal/api"
+	"github.com/SnimanOff/UTBPanel/backend/internal/webaccess"
 )
+
+func webCaller(c api.Caller) bool {
+	return c.Scope != nil || c.Kind == webaccess.KindWeb || strings.HasPrefix(c.Serial, "codex:")
+}
+
+func validWebScope(c api.Caller) bool {
+	return c.Source == api.SourceMCP && c.Kind == webaccess.KindWeb && c.Serial != "" && c.Scope != nil &&
+		(c.Scope.Role == webaccess.RoleManage || c.Scope.Role == webaccess.RoleView)
+}
+
+// Web grants are limited to bot operations, even for an all-bots account.
+// The same predicate drives discovery and authorization.
+func webTool(role string, op operation) bool {
+	if op.MCP != spec.Read && (role != webaccess.RoleManage || (op.MCP != spec.Write && op.MCP != spec.Confirm)) {
+		return false
+	}
+	return op.ID == "ping" || op.ID == "list_bots" || op.Path == "/api/bots/{id}" || strings.HasPrefix(op.Path, "/api/bots/{id}/")
+}
 
 func inputID(value any) int64 {
 	n, err := strconv.ParseInt(fmt.Sprint(value), 10, 64)
@@ -34,6 +54,9 @@ func (s *Service) botMode(ctx context.Context, id int64) (string, error) {
 		return "", fmt.Errorf("unavailable: could not check test bot permissions: %w", err)
 	}
 	if parent := parents[id]; parent != 0 {
+		if !api.CallerFrom(ctx).SeesBot(parent) {
+			return "off", nil
+		}
 		parentMode, err := s.botGroupMode(ctx, parent, "read")
 		if err != nil || parentMode != "full" {
 			return parentMode, err
@@ -45,6 +68,9 @@ func (s *Service) botMode(ctx context.Context, id int64) (string, error) {
 func (s *Service) allowBot(ctx context.Context, id int64, level string) error {
 	if id <= 0 {
 		return fmt.Errorf("forbidden: a bot is required")
+	}
+	if !api.CallerFrom(ctx).SeesBot(id) {
+		return fmt.Errorf("forbidden: bot outside the web grant")
 	}
 	mode, err := s.botMode(ctx, id)
 	if err != nil {
@@ -63,6 +89,10 @@ func allowBotMode(mode, level string) error {
 	return nil
 }
 func (s *Service) authorize(ctx context.Context, op operation, args map[string]any) error {
+	c := api.CallerFrom(ctx)
+	if webCaller(c) && (!validWebScope(c) || s.Groups == nil || !webTool(c.Scope.Role, op)) {
+		return fmt.Errorf("forbidden: operation outside the web grant")
+	}
 	if op.MCP == spec.Never {
 		return fmt.Errorf("forbidden: operation is never available through MCP")
 	}
@@ -142,6 +172,9 @@ func (s *Service) authorizeTrial(ctx context.Context, op operation, botID int64,
 	}
 	body, _ := args["body"].(map[string]any)
 	allowTarget := func(id int64, level string) error {
+		if !api.CallerFrom(ctx).SeesBot(id) {
+			return fmt.Errorf("forbidden: test bot outside the web grant")
+		}
 		if id != attached {
 			return s.allowBot(ctx, id, level)
 		}
@@ -154,6 +187,9 @@ func (s *Service) authorizeTrial(ctx context.Context, op operation, botID int64,
 		return allowBotMode(mode, level)
 	}
 	level := op.MCP
+	if id := inputID(body["test_bot_id"]); id > 0 && !api.CallerFrom(ctx).SeesBot(id) {
+		return fmt.Errorf("forbidden: test bot outside the web grant")
+	}
 	if op.ID == "start_trial" && attached != 0 {
 		if err := allowTarget(attached, level); err != nil {
 			return err
@@ -176,6 +212,14 @@ func (s *Service) authorizeTrial(ctx context.Context, op operation, botID int64,
 
 // Global lists must not provide a second route to bots in disabled groups.
 func (s *Service) filter(ctx context.Context, op operation, value any) (any, error) {
+	c := api.CallerFrom(ctx)
+	if op.ID == "ping" && webCaller(c) {
+		// The web ping includes the raw bot membership, before group filtering.
+		if m, ok := value.(map[string]any); ok {
+			delete(m, "scope")
+		}
+		return value, nil
+	}
 	if s.Groups == nil || (strings.HasPrefix(op.Path, "/api/bots/{id}") && op.ID != "get_trial") {
 		return value, nil
 	}
@@ -201,17 +245,18 @@ func (s *Service) filter(ctx context.Context, op operation, value any) (any, err
 	var parentsErr error
 	var checkedParents bool
 	isOff := func(id int64) bool {
-		if off[id] {
+		if off[id] || (id > 0 && !c.SeesBot(id)) {
 			return true
 		}
-		if id <= 0 || len(off) == 0 || s.TestBotParents == nil {
+		if id <= 0 || (len(off) == 0 && c.Scope == nil) || s.TestBotParents == nil {
 			return false
 		}
 		if !checkedParents {
 			parents, parentsErr = s.TestBotParents(ctx)
 			checkedParents = true
 		}
-		return off[parents[id]]
+		parent := parents[id]
+		return parent > 0 && (off[parent] || !c.SeesBot(parent))
 	}
 	if op.ID == "get_trial" {
 		if result, ok := value.(map[string]any); ok {

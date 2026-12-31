@@ -26,6 +26,7 @@ import (
 	"github.com/SnimanOff/UTBPanel/backend/internal/bots"
 	"github.com/SnimanOff/UTBPanel/backend/internal/secretreq"
 	"github.com/SnimanOff/UTBPanel/backend/internal/store"
+	"github.com/SnimanOff/UTBPanel/backend/internal/webaccess"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -41,8 +42,10 @@ type Service struct {
 	DB      *store.DB
 	Notes   *alerts.Service
 	Secrets *secretreq.Store
-	handler http.Handler
-	ops     map[string]operation
+	// RecheckGrant resolves an unexpired, unrevoked web grant before a deferred operation.
+	RecheckGrant func(context.Context, string, string) (api.Caller, error)
+	handler      http.Handler
+	ops          map[string]operation
 
 	mu      sync.Mutex
 	changed chan struct{}
@@ -54,21 +57,45 @@ func New(handler http.Handler, auditLog *audit.Log, log *slog.Logger) (*Service,
 		return nil, err
 	}
 	s := &Service{API: handler, Audit: auditLog, ops: map[string]operation{}}
-	server := sdk.NewServer(&sdk.Implementation{Name: "utbpanel", Version: "1"}, &sdk.ServerOptions{Logger: log})
-	server.AddTool(waitTool(), func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-		return s.wait(ctx, req.Params.Arguments), nil
-	})
 	for _, op := range ops {
 		s.ops[op.ID] = op
-		description := op.Summary
-		if op.Untrusted {
-			description += UntrustedNote
-		}
-		server.AddTool(&sdk.Tool{Name: op.ID, Description: description, InputSchema: op.Schema, Annotations: &sdk.ToolAnnotations{ReadOnlyHint: op.MCP == spec.Read}}, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-			return s.call(ctx, op, req.Params.Arguments), nil
-		})
 	}
-	s.handler = sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true, Logger: log, MaxRequestBodyBytes: 4 << 20, PropagateRequestCancellation: true})
+	// A stateless handler selects the catalog from the authenticated request,
+	// never from a session identifier or client-provided role.
+	catalog := func(role string) *sdk.Server {
+		server := sdk.NewServer(&sdk.Implementation{Name: "utbpanel", Version: "1"}, &sdk.ServerOptions{Logger: log})
+		if role != webaccess.RoleView {
+			server.AddTool(waitTool(), func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+				return s.wait(ctx, req.Params.Arguments), nil
+			})
+		}
+		for _, op := range ops {
+			if role != "" && !webTool(role, op) {
+				continue
+			}
+			description := op.Summary
+			if op.Untrusted {
+				description += UntrustedNote
+			}
+			server.AddTool(&sdk.Tool{Name: op.ID, Description: description, InputSchema: op.Schema, Annotations: &sdk.ToolAnnotations{ReadOnlyHint: op.MCP == spec.Read}}, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+				return s.call(ctx, op, req.Params.Arguments), nil
+			})
+		}
+		return server
+	}
+	device := catalog("")
+	view := sync.OnceValue(func() *sdk.Server { return catalog(webaccess.RoleView) })
+	manage := sync.OnceValue(func() *sdk.Server { return catalog(webaccess.RoleManage) })
+	s.handler = sdk.NewStreamableHTTPHandler(func(r *http.Request) *sdk.Server {
+		c := api.CallerFrom(r.Context())
+		if !webCaller(c) {
+			return device
+		}
+		if c.Scope.Role == webaccess.RoleView {
+			return view()
+		}
+		return manage()
+	}, &sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true, Logger: log, MaxRequestBodyBytes: 4 << 20, PropagateRequestCancellation: true})
 	return s, nil
 }
 
@@ -76,6 +103,10 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	caller := api.CallerFrom(r.Context())
 	if caller.Source != api.SourceMCP || caller.Serial == "" {
 		api.WriteError(w, http.StatusForbidden, "mcp_token_required", "используйте токен MCP из меню gate")
+		return
+	}
+	if webCaller(caller) && (!validWebScope(caller) || s.Groups == nil) {
+		api.WriteError(w, http.StatusForbidden, "invalid_scope", "нет действующего доступа к ботам")
 		return
 	}
 	// Individual calls use the API audit; protocol initialization/polling does

@@ -328,7 +328,7 @@ func (s *Service) run(ctx context.Context, a Action) *sdk.CallToolResult {
 	if err := dec.Decode(&args); err != nil {
 		return toolError("invalid_arguments")
 	}
-	ctx, cancel := context.WithTimeout(api.WithCaller(context.WithoutCancel(ctx), a.caller), time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
 	if s.Groups != nil {
 		var unlock func()
@@ -339,10 +339,27 @@ func (s *Service) run(ctx context.Context, a Action) *sdk.CallToolResult {
 		}
 		defer unlock()
 	}
+	c := a.caller
+	if webCaller(c) {
+		var ok bool
+		c, ok = s.liveWebCaller(ctx, c)
+		if !ok {
+			return toolError("forbidden: web authorization ended")
+		}
+	}
+	ctx = api.WithCaller(ctx, c)
 	if err := s.authorize(ctx, op, args); err != nil {
 		return toolError(err.Error())
 	}
 	return s.execute(ctx, op, args)
+}
+
+func (s *Service) liveWebCaller(ctx context.Context, c api.Caller) (api.Caller, bool) {
+	if !validWebScope(c) || s.RecheckGrant == nil || s.Groups == nil {
+		return api.Caller{}, false
+	}
+	live, err := s.RecheckGrant(ctx, c.Serial, c.IP)
+	return live, err == nil && live.Serial == c.Serial && validWebScope(live)
 }
 
 func waitTool() *sdk.Tool {
@@ -389,10 +406,17 @@ func (s *Service) wait(ctx context.Context, raw json.RawMessage) *sdk.CallToolRe
 			secretWoke = s.Secrets.Wake()
 		}
 		a, err := s.action(ctx, in.ID)
+		if webCaller(caller) {
+			current, ok := s.liveWebCaller(ctx, caller)
+			if !ok || current.Scope.Role != "manage" {
+				return toolError("forbidden: web authorization ended")
+			}
+			ctx = api.WithCaller(ctx, current)
+		}
 		if errors.Is(err, sql.ErrNoRows) && s.Secrets != nil {
 			// A secret request: the AI sees only its state.
 			r, err := s.Secrets.Get(ctx, in.ID)
-			if err != nil || r.Serial != caller.Serial {
+			if err != nil || r.Serial != caller.Serial || (webCaller(caller) && s.allowBot(ctx, r.BotID, spec.Read) != nil) {
 				return toolError("not_found: no such action")
 			}
 			if r.Final() || !waitMore(ctx, deadline.C, poll.C, woke, secretWoke) {
@@ -401,7 +425,7 @@ func (s *Service) wait(ctx context.Context, raw json.RawMessage) *sdk.CallToolRe
 			continue
 		}
 		// Another device's requests are not visible.
-		if err != nil || a.caller.Serial != caller.Serial {
+		if err != nil || a.caller.Serial != caller.Serial || (webCaller(caller) && s.allowBot(ctx, a.BotID, spec.Read) != nil) {
 			return toolError("not_found: no such action")
 		}
 		if a.Final() {
