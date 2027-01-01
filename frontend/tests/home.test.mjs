@@ -21,7 +21,7 @@ before(async () => {
 after(async () => { await browser?.close() })
 
 // Mock the API at the network boundary. Nothing reaches a real server.
-async function home(t, role, rows, { all = true, width = 1280, collapsed = false, missingGroups = false } = {}) {
+async function home(t, role, rows, { all = true, width = 1280, collapsed = false, missingGroups = false, owner = role === 'full' } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 800 }, serviceWorkers: 'block' })
   t.after(() => page.close())
   page.setDefaultTimeout(4000)
@@ -38,7 +38,7 @@ async function home(t, role, rows, { all = true, width = 1280, collapsed = false
     calls.push(req.method() + ' ' + pathname)
     const json = (body, status = 200) => route.fulfill({ json: body, status })
     if (pathname === '/api/ping') return json({
-      pong: 'Fixture', kind: 'web', source: 'web', owner: role === 'full',
+      pong: 'Fixture', kind: 'web', source: 'web', owner,
       scope: { role, all, bots: all ? [] : rows.map(b => b.id) }
     })
     if (pathname === '/api/bots') return json(rows)
@@ -128,6 +128,21 @@ test('full: unavailable group list cannot hide cards or enable moving them', asy
   assert.equal(await cards.count(), 12)
   assert.equal(await page.locator('[draggable=true]').count(), 0)
   assert.equal(await page.getByRole('button', {name:/всех ботов группы/}).count(), 0)
+})
+
+test('full: desktop shows grouped bots and panel sections without owner access', async t => {
+  const { page, cards, calls } = await home(t, 'full', bots, { owner:false, width:1600 })
+  await page.getByRole('group', {name:groups[0].name, exact:true}).waitFor()
+  await shot(page, 'full-desktop')
+  assert.equal(await cards.count(), 12)
+  for (const g of groups) {
+    assert.equal(await page.getByRole('group', {name:g.name, exact:true}).getByRole('listitem').count(), 6)
+  }
+  assert.deepEqual(await page.locator('header nav a').allTextContents(), ['Главная', 'Сервер', 'Аудит', 'Ключи', 'Нейросети', 'Codex'])
+  assert.equal(await page.getByRole('button', {name:'+ Бот', exact:true}).count(), 1)
+  assert.equal(await page.getByText('Владелец', {exact:true}).count(), 0)
+  assert.equal(await page.locator('a[href="/access"]').count(), 0)
+  assert.equal(calls.some(s => s.includes('/api/web/access') || s.includes('/api/mcp/actions')), false)
 })
 
 test('owner: groups, controls and ungrouped cards remain intact', async t => {

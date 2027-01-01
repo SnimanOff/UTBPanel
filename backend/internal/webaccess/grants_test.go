@@ -347,3 +347,34 @@ func TestCodexViewGrantStaysReadOnly(t *testing.T) {
 	fresh, _ := f.tokens(t)
 	assertRole(fresh, RoleManage)
 }
+
+// Full access on the web never confers full or owner rights on an OAuth client.
+func TestCodexFullRoleKeepsOriginalLimits(t *testing.T) {
+	f := loginTest(t)
+	set := func(role string) {
+		t.Helper()
+		if _, err := f.Store.DB.W.ExecContext(t.Context(), "UPDATE web_access SET role=?,all_bots=1,bots='[]' WHERE id=?", role, f.access.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertScope := func(token, role string) {
+		t.Helper()
+		data := readJSON(t, f.mcp(token), 200)
+		if data["role"] != role || data["first"] != true || data["second"] != true {
+			t.Fatal("unexpected delegated role or bot set")
+		}
+	}
+	set(RoleView)
+	view, _ := f.tokens(t)
+	set(RoleManage)
+	manager, refresh := f.tokens(t)
+	assertScope(view, RoleView)
+	assertScope(manager, RoleManage)
+	set(RoleFull)
+	assertScope(view, RoleView)
+	assertScope(manager, RoleManage)
+	renewed := readJSON(t, f.exchange(url.Values{"client_id": {f.client}, "grant_type": {"refresh_token"}, "refresh_token": {refresh}}), 200)
+	assertScope(renewed["access_token"].(string), RoleManage)
+	fresh, _ := f.tokens(t)
+	assertScope(fresh, RoleManage)
+}
