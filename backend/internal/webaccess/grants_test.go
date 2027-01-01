@@ -319,3 +319,31 @@ func TestCodexConcurrentRefresh(t *testing.T) {
 		t.Fatal("replay did not revoke the family")
 	}
 }
+
+// Consent given for viewing is a ceiling, including after token refresh.
+// A second, signed consent may use the newly granted management role.
+func TestCodexViewGrantStaysReadOnly(t *testing.T) {
+	f := loginTest(t)
+	setRole := func(role string) {
+		t.Helper()
+		if _, err := f.Store.DB.W.ExecContext(t.Context(), "UPDATE web_access SET role=? WHERE id=?", role, f.access.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertRole := func(token, role string) {
+		t.Helper()
+		data := readJSON(t, f.mcp(token), 200)
+		if data["role"] != role || data["first"] != true || data["second"] != false {
+			t.Fatal("unexpected delegated permissions")
+		}
+	}
+	setRole(RoleView)
+	access, refresh := f.tokens(t)
+	assertRole(access, RoleView)
+	setRole(RoleManage)
+	assertRole(access, RoleView)
+	rotated := readJSON(t, f.exchange(url.Values{"client_id": {f.client}, "grant_type": {"refresh_token"}, "refresh_token": {refresh}}), 200)
+	assertRole(rotated["access_token"].(string), RoleView)
+	fresh, _ := f.tokens(t)
+	assertRole(fresh, RoleManage)
+}
