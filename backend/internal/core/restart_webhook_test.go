@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,15 @@ func TestWebhookAcrossRestarts(t *testing.T) {
 	}
 	c := newCore(t)
 	c.Cfg.PublicAddr = "203.0.113.10"
+	// Readiness is a TCP dial. Keep an unused port reserved while building
+	// the fixture so a different bot cannot satisfy the first readiness check.
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	c.Cfg.BotPortFirst = listener.Addr().(*net.TCPAddr).Port
+	c.Cfg.BotPortLast = c.Cfg.BotPortFirst
 	tg := withTelegram(t, c)
 	ctx := t.Context()
 	b, err := c.CreateBot(ctx, CreateBot{Name: "Echo", Token: "111:good"})
@@ -54,6 +64,10 @@ func TestWebhookAcrossRestarts(t *testing.T) {
 	}
 	check := func(action func(context.Context, int64) error, running bool, want ...string) {
 		t.Helper()
+		wasRunning := c.Runner.IsRunning(b.ID)
+		tg.mu.Lock()
+		matched := tg.hookURL == c.WebhookURL(b.ID)
+		tg.mu.Unlock()
 		if err := action(ctx, b.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -62,19 +76,23 @@ func TestWebhookAcrossRestarts(t *testing.T) {
 		}
 		tg.mu.Lock()
 		defer tg.mu.Unlock()
-		var got []string
+		var got, methods []string
 		for _, call := range tg.calls {
 			method, _, _ := strings.Cut(call, " ")
+			methods = append(methods, method)
 			if method == "setWebhook" || method == "deleteWebhook" {
 				got = append(got, method)
 			}
 		}
 		if !slices.Equal(got, want) {
-			t.Errorf("webhook changes %v, want %v", got, want)
+			t.Errorf("webhook changes %v, want %v (before: running=%t matched=%t, methods=%v)", got, want, wasRunning, matched, methods)
 		}
 		tg.calls = nil
 	}
 
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
 	check(c.StartBot, true, "setWebhook")
 	setURL(c.WebhookURL(b.ID))
 	db := filepath.Join(c.Runner.BotDir(b.ID), "bot.db")
