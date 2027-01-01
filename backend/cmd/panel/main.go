@@ -23,9 +23,10 @@ func panelCommands(out io.Writer) []app.Command {
 		{Name: "keys issue", Usage: "--owner|--child --name <name> [--os windows|linux|macos|macos-intel] > gate-<name>.exe", Run: keysIssue},
 		{Name: "keys revoke", Usage: "<name|serial>", Run: keysRevoke},
 		{Name: "keys list", Usage: "list access keys", Run: keysList},
-		{Name: "web-owner status", Usage: "--name <web access>: inspect public key fingerprints and owner status", Run: webOwner("status", out)},
-		{Name: "web-owner grant", Usage: "--name <web access> --fingerprint <sha256>: grant after fresh sign-in", Run: webOwner("grant", out)},
-		{Name: "web-owner revoke", Usage: "--name <web access> --fingerprint <sha256>: remove owner access", Run: webOwner("revoke", out)},
+		{Name: "web-owner status", Usage: "--name <web access>: inspect public key fingerprints and owner status", Run: webKeyCommand("web-owner status", out)},
+		{Name: "web-owner grant", Usage: "--name <web access> --fingerprint <sha256>: grant after fresh sign-in", Run: webKeyCommand("web-owner grant", out)},
+		{Name: "web-owner revoke", Usage: "--name <web access> --fingerprint <sha256>: remove owner access", Run: webKeyCommand("web-owner revoke", out)},
+		{Name: "web-role manage", Usage: "--name <web access> --fingerprint <sha256>: change a single-key viewer to manager for the same bots", Run: webKeyCommand("web-role manage", out)},
 		{Name: "devices list", Usage: "list devices waiting for approval", Run: devicesList},
 		{Name: "devices approve", Usage: "<id>: approve after comparing the code", Run: devicesApprove},
 	}

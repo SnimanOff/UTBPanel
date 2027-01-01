@@ -99,16 +99,19 @@ func changeOwner(ctx context.Context, tx *sql.Tx, keys []ownerKey, operation, fp
 	return err
 }
 
-func webOwner(operation string, out io.Writer) func(context.Context, []string) error {
+// All local web access commands use the same installed database check,
+// exact name lookup and transaction. Only status may omit the fingerprint.
+func webKeyCommand(command string, out io.Writer) func(context.Context, []string) error {
+	status := command == "web-owner status"
 	return func(ctx context.Context, args []string) error {
-		fs := flag.NewFlagSet("web-owner "+operation, flag.ContinueOnError)
+		fs := flag.NewFlagSet(command, flag.ContinueOnError)
 		cf := app.AddConfigFlags(fs)
 		name := fs.String("name", "", "exact web access name")
 		pin := fs.String("fingerprint", "", "full SHA-256 fingerprint of the registered public key (lowercase hex)")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
-		if fs.NArg() != 0 || strings.TrimSpace(*name) == "" || (operation == "status" && *pin != "") || (operation != "status" && len(*pin) != 64) {
+		if fs.NArg() != 0 || strings.TrimSpace(*name) == "" || (status && *pin != "") || (!status && len(*pin) != 64) {
 			return errors.New("specify an exact name and, for changes, the full public key fingerprint")
 		}
 		cfg := config.DefaultPanel()
@@ -128,18 +131,25 @@ func webOwner(operation string, out io.Writer) func(context.Context, []string) e
 		err = db.Tx(ctx, func(tx *sql.Tx) error {
 			var err error
 			keys, err = ownerKeys(ctx, tx, *name)
-			if err != nil || operation == "status" {
+			if err != nil || status {
 				return err
 			}
-			return changeOwner(ctx, tx, keys, operation, *pin)
+			switch command {
+			case "web-role manage":
+				return enableManagement(ctx, tx, keys, *pin)
+			case "web-owner grant", "web-owner revoke":
+				return changeOwner(ctx, tx, keys, strings.TrimPrefix(command, "web-owner "), *pin)
+			default:
+				return errors.New("unknown web key command")
+			}
 		})
 		if err := errors.Join(err, db.Close()); err != nil {
 			return err
 		}
-		if operation == "status" {
+		if status {
 			return json.NewEncoder(out).Encode(keys)
 		}
-		_, err = fmt.Fprintln(out, "web-owner", operation, "ok")
+		_, err = fmt.Fprintln(out, command, "ok")
 		return err
 	}
 }
