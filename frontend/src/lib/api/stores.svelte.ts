@@ -1,4 +1,5 @@
 import { api, errorText, type BotView, type Group } from './client'
+import { session } from '../session.svelte'
 
 /** Shared state: bots and groups, loaded once and refreshed on demand. */
 class BotsStore {
@@ -22,12 +23,11 @@ class BotsStore {
       try {
         const [bots, groups] = await Promise.all([
           api.get<BotView[]>('/api/bots'),
-          // A person with some bots does not see groups.
-          api.get<Group[]>('/api/groups').catch(() => [] as Group[]),
+          session.limited ? [] : api.get<Group[]>('/api/groups').catch(() => [] as Group[]),
         ])
         this.all = bots
         this.groups = groups
-        this.loadPanics()
+        if (!session.limited) this.loadPanics()
         this.error = ''
       } catch (e) {
         this.error = errorText(e)

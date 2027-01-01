@@ -5,6 +5,7 @@
   // and reordered right here.
   import { api, ApiError, errorText, type BotView, type Group } from '../lib/api/client'
   import { pollBots, store } from '../lib/api/stores.svelte'
+  import { session } from '../lib/session.svelte'
   import HoldButton from '../lib/ui/HoldButton.svelte'
   import { fadeSlide } from '../lib/ui/motion'
   import BotCard from './BotCard.svelte'
@@ -48,6 +49,14 @@
     const q = query.trim().toLowerCase()
     return !q || b.name.toLowerCase().includes(q) || b.username.toLowerCase().includes(q)
   }
+
+  // The bot list is already scoped by the server. Missing group metadata must
+  // never hide a permitted bot or turn an incomplete group into a bulk target.
+  const flat = $derived.by(() => {
+    if (session.limited) return true
+    const known = new Set(store.groups.map(g => g.id))
+    return store.bots.some(b => b.group_id && !known.has(b.group_id))
+  })
 
   const sections = $derived.by(() => {
     const gs: (Group | { id: 0; name: string })[] = [...store.groups, { id: 0, name: 'Без группы' }]
@@ -132,85 +141,105 @@
 </div>
 
 {#if error}<p class="danger">{error}</p>{/if}
-<div class="transfer">
-  {#if store.bots.length}<Export all />{/if}
-  <ImportBot />
-</div>
 {#if store.error}<p class="danger">{store.error}</p>{/if}
-
-{#each sections as s (s.group.id)}
-  {#if s.group.id !== 0 || s.all.length > 0 || store.groups.length === 0}
-    <section
-      class="group"
-      role="group"
-      aria-label={s.group.name}
-      ondragover={(e) => e.preventDefault()}
-      ondrop={(e) => {
-        e.preventDefault()
-        drop(s.group.id)
-      }}
-    >
+{#if flat}
+  {#if store.loaded && !store.error}
+    <section class="group" aria-label="Доступные боты">
       <div class="sep">
-        <button
-          class="collapse"
-          aria-expanded={!collapsed[s.group.id]}
-          aria-label={`${collapsed[s.group.id] ? 'Развернуть' : 'Свернуть'} группу ${s.group.name}`}
-          onclick={() => (collapsed[s.group.id] = !collapsed[s.group.id])}
-          title={collapsed[s.group.id] ? 'Развернуть' : 'Свернуть'}
-        >
-          <span aria-hidden="true">{collapsed[s.group.id] ? '+' : '−'}</span>
-        </button>
-        <span class="name">{s.group.name}</span>
-        <span class="muted num">{s.all.filter((b) => b.state === 'running').length} из {s.all.length} работают</span>
+        <span class="name">Доступные боты</span>
+        <span class="muted num">{store.bots.filter(b => b.state === 'running').length} из {store.bots.length} работают</span>
         <span class="line"></span>
-        <div class="group-actions">
-          {#if s.group.id !== 0}
-            <button title="Выше" aria-label="Выше" onclick={() => moveGroup(s.group.id, -1)}>↑</button>
-            <button title="Ниже" aria-label="Ниже" onclick={() => moveGroup(s.group.id, 1)}>↓</button>
-            <button title="Переименовать" aria-label="Переименовать группу" onclick={() => renameGroup(s.group as Group)}>✎</button>
-          {/if}
-          {#if s.all.length > 0}
-            <button aria-label="Запустить всех ботов группы" onclick={() => massAction(s.all.map((b) => b.id), 'start')}>▶ все</button>
-            <HoldButton label="Остановить всех ботов группы — удерживайте" onconfirm={() => massAction(s.all.map((b) => b.id), 'stop')}>■ все</HoldButton>
-          {/if}
-          {#if s.group.id !== 0 && s.all.length === 0}
-            <HoldButton onconfirm={() => act(() => api.del(`/api/groups/${s.group.id}`))}>удалить</HoldButton>
-          {/if}
-        </div>
       </div>
-      {#if !collapsed[s.group.id]}
-        <div class="cards" role="list" in:fadeSlide>
-          {#each s.shown as b (b.id)}
-            <div
-              class="slot"
-              role="listitem"
-              draggable="true"
-              ondragstart={() => (dragId = b.id)}
-              ondragover={(e) => e.preventDefault()}
-              ondrop={(e) => {
-                e.preventDefault()
-                e.stopPropagation()
-                drop(s.group.id, b.id)
-              }}
-            >
-              <BotCard bot={b} />
-            </div>
-          {:else}
-            <p class="muted empty" role="presentation">{s.all.length ? 'Нет ботов под фильтр' : 'Перетащите сюда карточку'}</p>
-          {/each}
-        </div>
-      {/if}
+      {#if !session.limited}<p class="muted">Список групп временно недоступен. Боты показаны общим списком.</p>{/if}
+      <div class="cards" role="list">
+        {#each store.bots.filter(matches) as b (b.id)}
+          <div class="slot" role="listitem"><BotCard bot={b} /></div>
+        {:else}
+          <p class="muted empty" role="presentation">{store.bots.length ? 'Нет ботов под фильтр' : 'Нет доступных ботов'}</p>
+        {/each}
+      </div>
     </section>
   {/if}
-{/each}
+{:else}
+  <div class="transfer">
+    {#if store.bots.length}<Export all />{/if}
+    <ImportBot />
+  </div>
+  {#each sections as s (s.group.id)}
+    {#if s.group.id !== 0 || s.all.length > 0 || store.groups.length === 0}
+      <section
+        class="group"
+        role="group"
+        aria-label={s.group.name}
+        ondragover={(e) => e.preventDefault()}
+        ondrop={(e) => {
+          e.preventDefault()
+          drop(s.group.id)
+        }}
+      >
+        <div class="sep">
+          <button
+            class="collapse"
+            aria-expanded={!collapsed[s.group.id]}
+            aria-label={`${collapsed[s.group.id] ? 'Развернуть' : 'Свернуть'} группу ${s.group.name}`}
+            onclick={() => (collapsed[s.group.id] = !collapsed[s.group.id])}
+            title={collapsed[s.group.id] ? 'Развернуть' : 'Свернуть'}
+          >
+            <span aria-hidden="true">{collapsed[s.group.id] ? '+' : '−'}</span>
+          </button>
+          <span class="name">{s.group.name}</span>
+          <span class="muted num">{s.all.filter((b) => b.state === 'running').length} из {s.all.length} работают</span>
+          <span class="line"></span>
+          <div class="group-actions">
+            {#if s.group.id !== 0}
+              <button title="Выше" aria-label="Выше" onclick={() => moveGroup(s.group.id, -1)}>↑</button>
+              <button title="Ниже" aria-label="Ниже" onclick={() => moveGroup(s.group.id, 1)}>↓</button>
+              <button title="Переименовать" aria-label="Переименовать группу" onclick={() => renameGroup(s.group as Group)}>✎</button>
+            {/if}
+            {#if s.all.length > 0}
+              <button aria-label="Запустить всех ботов группы" onclick={() => massAction(s.all.map((b) => b.id), 'start')}>▶ все</button>
+              <HoldButton label="Остановить всех ботов группы — удерживайте" onconfirm={() => massAction(s.all.map((b) => b.id), 'stop')}>■ все</HoldButton>
+            {/if}
+            {#if s.group.id !== 0 && s.all.length === 0}
+              <HoldButton onconfirm={() => act(() => api.del(`/api/groups/${s.group.id}`))}>удалить</HoldButton>
+            {/if}
+          </div>
+        </div>
+        {#if !collapsed[s.group.id]}
+          <div class="cards" role="list" in:fadeSlide>
+            {#each s.shown as b (b.id)}
+              <div
+                class="slot"
+                role="listitem"
+                draggable="true"
+                ondragstart={() => (dragId = b.id)}
+                ondragover={(e) => e.preventDefault()}
+                ondrop={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  drop(s.group.id, b.id)
+                }}
+              >
+                <BotCard bot={b} />
+              </div>
+            {:else}
+              <p class="muted empty" role="presentation">{s.all.length ? 'Нет ботов под фильтр' : 'Перетащите сюда карточку'}</p>
+            {/each}
+          </div>
+        {/if}
+      </section>
+    {/if}
+  {/each}
 
-<form class="newgroup" onsubmit={addGroup}>
-  <input bind:value={newGroup} placeholder="Новая группа" maxlength="64" />
-  <button disabled={!newGroup.trim()}>Создать</button>
-</form>
+  <form class="newgroup" onsubmit={addGroup}>
+    <input bind:value={newGroup} placeholder="Новая группа" maxlength="64" />
+    <button disabled={!newGroup.trim()}>Создать</button>
+  </form>
 
-{#if store.loaded && store.bots.length === 0 && !store.error}
-  <p class="muted">Ботов пока нет. Нажмите «+ Бот» вверху справа.</p>
+  {#if store.loaded && store.bots.length === 0 && !store.error}
+    <p class="muted">Ботов пока нет. Нажмите «+ Бот» вверху справа.</p>
+  {/if}
+
 {/if}
 
 <style>
@@ -282,8 +311,10 @@
     grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
     gap: var(--s3);
   }
-  .slot {
+  .slot[draggable=true] {
     cursor: grab;
+  }
+  .slot {
     display: grid;
     min-width: 0;
   }

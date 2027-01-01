@@ -7,6 +7,7 @@
   import { notifications } from '../lib/notifications.svelte'
   import { compact, uptime } from '../lib/format'
   import { live } from '../lib/live.svelte'
+  import { session } from '../lib/session.svelte'
   import { router } from '../lib/router.svelte'
   import HoldButton from '../lib/ui/HoldButton.svelte'
   import MaintenanceButton from '../lib/ui/MaintenanceButton.svelte'
@@ -19,6 +20,7 @@
   let busy = $state(false)
   let error = $state('')
 
+  const canManage = $derived(session.scope?.role !== 'view')
   const running = $derived(bot.state === 'running' || bot.state === 'paused')
   const problem = $derived(bot.state === 'crashed' || bot.state === 'error' || !!error || notifications.hasProblem(bot.id))
   const l = $derived(live.bots[bot.id])
@@ -65,8 +67,10 @@
     {#if editing}
       <!-- svelte-ignore a11y_autofocus -->
       <input class="rename" aria-label="Имя бота" bind:value={name} autofocus onblur={rename} onkeydown={(e) => e.key === 'Enter' && rename()} />
-    {:else}
+    {:else if canManage}
       <button class="name" title="Переименовать" onclick={startRename}>{bot.name}</button>
+    {:else}
+      <span class="name">{bot.name}</span>
     {/if}
     <span class="muted user">@{bot.username}</span>
   </div>
@@ -87,15 +91,17 @@
     <span class="num muted">{l ? l.ups.toFixed(1) : '0'} апд/с</span>
     {#if bot.users !== undefined}<span class="num muted">{compact(bot.users)} польз</span>{/if}
   </div>
-  <div class="row buttons">
-    {#if running}
-      <HoldButton disabled={busy} onconfirm={() => act('stop')} title="Стоп — удерживайте" label="Стоп — удерживайте">■</HoldButton>
-    {:else}
-      <button disabled={busy} onclick={() => act('start')} title="Старт" aria-label="Старт">▶</button>
-    {/if}
-    <button disabled={busy || !running} onclick={() => act('restart')} title="Рестарт" aria-label="Рестарт">↻</button>
-    <MaintenanceButton {bot} disabled={busy} onaction={act} />
-  </div>
+  {#if canManage}
+    <div class="row buttons">
+      {#if running}
+        <HoldButton disabled={busy} onconfirm={() => act('stop')} title="Стоп — удерживайте" label="Стоп — удерживайте">■</HoldButton>
+      {:else}
+        <button disabled={busy} onclick={() => act('start')} title="Старт" aria-label="Старт">▶</button>
+      {/if}
+      <button disabled={busy || !running} onclick={() => act('restart')} title="Рестарт" aria-label="Рестарт">↻</button>
+      <MaintenanceButton {bot} disabled={busy} onaction={act} />
+    </div>
+  {/if}
   {#if error}<div class="danger small err">{error}</div>{/if}
 </div>
 
@@ -151,6 +157,8 @@
     justify-self: start;
     max-width: 100%;
     font-weight: 500;
+  }
+  button.name {
     cursor: text;
   }
   .rename {
