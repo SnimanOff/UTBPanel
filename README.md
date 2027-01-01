@@ -465,7 +465,7 @@ API: `GET /api/bots/{id}/config`, `POST /api/bots/{id}/config/diff` и
 назначения выйдите и войдите заново с этим ключом. Права владельца
 остаются в панели, для Codex действуют обычные ограничения MCP.
 
-[Вход и назначение владельца](docs/web-owner.md) · [Проверки на телефоне](docs/web-owner-tests.md)
+[Вход и назначение владельца](docs/web-owner.md) · [Проверки на телефоне](docs/web-owner-tests.md) · [Список ботов и смена роли](docs/web-management.md)
 
 ### Локальный клиент Gate
 
