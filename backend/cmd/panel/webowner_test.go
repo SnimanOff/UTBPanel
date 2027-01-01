@@ -32,7 +32,11 @@ func TestPanelWebOwnerProcess(t *testing.T) {
 
 func ownerCLI(t *testing.T, dir string, args ...string) ([]byte, error) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestPanelWebOwnerProcess$", "--"}, args...)...)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), self, append([]string{"-test.run=^TestPanelWebOwnerProcess$", "--"}, args...)...)
 	for _, v := range os.Environ() {
 		if !strings.HasPrefix(strings.ToUpper(v), "TGPANEL_") {
 			cmd.Env = append(cmd.Env, v)
@@ -42,6 +46,15 @@ func ownerCLI(t *testing.T, dir string, args ...string) ([]byte, error) {
 	return cmd.CombinedOutput()
 }
 
+func closeOwnerDB(t *testing.T, db *store.DB) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
 func TestPanelWebOwnerCLI(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -49,7 +62,7 @@ func TestPanelWebOwnerCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	closeOwnerDB(t, db)
 	st := webaccess.Store{DB: db}
 	a, invite, err := st.Create(ctx, webaccess.Access{Name: "phone-fixture", Role: webaccess.RoleFull, AllBots: true})
 	if err != nil {
@@ -132,7 +145,7 @@ func TestPanelWebOwnerEligibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	closeOwnerDB(t, db)
 	st := webaccess.Store{DB: db}
 	a, token, err := st.Create(ctx, webaccess.Access{Name: "phone-fixture", Role: webaccess.RoleFull, AllBots: true})
 	if err != nil {

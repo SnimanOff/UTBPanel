@@ -47,19 +47,18 @@ func ownerKeys(ctx context.Context, tx *sql.Tx, name string) ([]ownerKey, error)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	keys := []ownerKey{}
 	for rows.Next() {
 		k := ownerKey{accessID: accessID}
 		var public []byte
 		if err := rows.Scan(&k.credentialID, &public, &k.Approved, &k.Owner, &k.Sessions); err != nil {
-			return nil, err
+			return nil, errors.Join(err, rows.Close())
 		}
 		k.Fingerprint = fmt.Sprintf("%x", sha256.Sum256(public))
 		k.Eligible = eligible && k.Approved && len(public) > 0 && len(k.credentialID) > 0
 		keys = append(keys, k)
 	}
-	return keys, rows.Err()
+	return keys, errors.Join(rows.Err(), rows.Close())
 }
 
 func changeOwner(ctx context.Context, tx *sql.Tx, keys []ownerKey, operation, fp string) error {
@@ -124,7 +123,6 @@ func webOwner(operation string) func(context.Context, []string) error {
 		if err != nil {
 			return err
 		}
-		defer db.Close()
 		var keys []ownerKey
 		err = db.Tx(ctx, func(tx *sql.Tx) error {
 			var err error
@@ -134,7 +132,7 @@ func webOwner(operation string) func(context.Context, []string) error {
 			}
 			return changeOwner(ctx, tx, keys, operation, *pin)
 		})
-		if err != nil {
+		if err := errors.Join(err, db.Close()); err != nil {
 			return err
 		}
 		if operation == "status" {
