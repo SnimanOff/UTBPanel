@@ -142,7 +142,7 @@ test('full: desktop shows grouped bots and panel sections without owner access',
   assert.equal(await page.getByRole('button', {name:'+ Бот', exact:true}).count(), 1)
   assert.equal(await page.getByText('Владелец', {exact:true}).count(), 0)
   assert.equal(await page.locator('a[href="/access"]').count(), 0)
-  assert.equal(calls.some(s => s.includes('/api/web/access') || s.includes('/api/mcp/actions')), false)
+  assert.equal(calls.some(s => s.includes('/api/access') || s.includes('/api/mcp/actions')), false)
 })
 
 test('owner: groups, controls and ungrouped cards remain intact', async t => {
