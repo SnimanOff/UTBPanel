@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"io"
 	"os"
 
 	"github.com/SnimanOff/UTBPanel/backend/internal/api"
@@ -13,17 +14,21 @@ import (
 )
 
 func main() {
-	app.Main("panel", []app.Command{
+	app.Main("panel", panelCommands(os.Stdout))
+}
+
+func panelCommands(out io.Writer) []app.Command {
+	return []app.Command{
 		{Name: "serve", Usage: "run the panel", Run: serve},
 		{Name: "keys issue", Usage: "--owner|--child --name <name> [--os windows|linux|macos|macos-intel] > gate-<name>.exe", Run: keysIssue},
 		{Name: "keys revoke", Usage: "<name|serial>", Run: keysRevoke},
 		{Name: "keys list", Usage: "list access keys", Run: keysList},
-		{Name: "web-owner status", Usage: "--name <web access>: inspect public key fingerprints and owner status", Run: webOwner("status")},
-		{Name: "web-owner grant", Usage: "--name <web access> --fingerprint <sha256>: grant after fresh sign-in", Run: webOwner("grant")},
-		{Name: "web-owner revoke", Usage: "--name <web access> --fingerprint <sha256>: remove owner access", Run: webOwner("revoke")},
+		{Name: "web-owner status", Usage: "--name <web access>: inspect public key fingerprints and owner status", Run: webOwner("status", out)},
+		{Name: "web-owner grant", Usage: "--name <web access> --fingerprint <sha256>: grant after fresh sign-in", Run: webOwner("grant", out)},
+		{Name: "web-owner revoke", Usage: "--name <web access> --fingerprint <sha256>: remove owner access", Run: webOwner("revoke", out)},
 		{Name: "devices list", Usage: "list devices waiting for approval", Run: devicesList},
 		{Name: "devices approve", Usage: "<id>: approve after comparing the code", Run: devicesApprove},
-	})
+	}
 }
 
 func serve(ctx context.Context, args []string) error {

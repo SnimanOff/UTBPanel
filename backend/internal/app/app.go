@@ -30,10 +30,11 @@ type Command struct {
 
 // Main dispatches os.Args to commands and exits with their status.
 func Main(prog string, cmds []Command) {
-	os.Exit(run(prog, cmds, os.Args[1:], os.Stderr))
+	os.Exit(Run(prog, cmds, os.Args[1:], os.Stderr))
 }
 
-func run(prog string, cmds []Command, args []string, stderr io.Writer) int {
+// Run dispatches one invocation and returns its exit status to the caller.
+func Run(prog string, cmds []Command, args []string, stderr io.Writer) int {
 	if len(args) == 1 && (args[0] == "--version" || args[0] == "-version" || args[0] == "version") {
 		fmt.Println(buildinfo.String(prog))
 		return 0

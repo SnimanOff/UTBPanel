@@ -1,49 +1,32 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/SnimanOff/UTBPanel/backend/internal/app"
 	"github.com/SnimanOff/UTBPanel/backend/internal/store"
 	"github.com/SnimanOff/UTBPanel/backend/internal/store/migrations"
 	"github.com/SnimanOff/UTBPanel/backend/internal/webaccess"
 )
 
 // Use the actual command dispatcher and a private temporary database.
-func TestPanelWebOwnerProcess(t *testing.T) {
-	if os.Getenv("UTBP_TEST_WEB_OWNER") != "1" {
-		return
-	}
-	for i, s := range os.Args {
-		if s == "--" {
-			os.Args = append([]string{"panel", "web-owner"}, os.Args[i+1:]...)
-			main()
-			return
-		}
-	}
-	t.Fatal("missing test arguments")
-}
-
 func ownerCLI(t *testing.T, dir string, args ...string) ([]byte, error) {
 	t.Helper()
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
+	t.Setenv("TGPANEL_CONFIG", "")
+	t.Setenv("TGPANEL_PANEL_DATA_DIR", dir)
+	var out bytes.Buffer
+	code := app.Run("panel", panelCommands(&out), append([]string{"web-owner"}, args...), &out)
+	if code != 0 {
+		return out.Bytes(), fmt.Errorf("panel exited with status %d", code)
 	}
-	cmd := exec.CommandContext(t.Context(), self, append([]string{"-test.run=^TestPanelWebOwnerProcess$", "--"}, args...)...)
-	for _, v := range os.Environ() {
-		if !strings.HasPrefix(strings.ToUpper(v), "TGPANEL_") {
-			cmd.Env = append(cmd.Env, v)
-		}
-	}
-	cmd.Env = append(cmd.Env, "UTBP_TEST_WEB_OWNER=1", "TGPANEL_PANEL_DATA_DIR="+dir)
-	return cmd.CombinedOutput()
+	return out.Bytes(), nil
 }
 
 func closeOwnerDB(t *testing.T, db *store.DB) {
@@ -53,6 +36,18 @@ func closeOwnerDB(t *testing.T, db *store.DB) {
 			t.Error(err)
 		}
 	})
+}
+
+func TestPanelWebOwnerDispatch(t *testing.T) {
+	out, err := ownerCLI(t, t.TempDir(), "unknown")
+	if err == nil || !strings.Contains(string(out), "usage: panel <command>") {
+		t.Fatal("expected normal dispatch failure")
+	}
+	for _, op := range []string{"status", "grant", "revoke"} {
+		if !strings.Contains(string(out), "web-owner "+op+" ") {
+			t.Fatalf("command missing: %s", op)
+		}
+	}
 }
 
 func TestPanelWebOwnerCLI(t *testing.T) {

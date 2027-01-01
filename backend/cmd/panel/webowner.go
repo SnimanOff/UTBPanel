@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,7 +99,7 @@ func changeOwner(ctx context.Context, tx *sql.Tx, keys []ownerKey, operation, fp
 	return err
 }
 
-func webOwner(operation string) func(context.Context, []string) error {
+func webOwner(operation string, out io.Writer) func(context.Context, []string) error {
 	return func(ctx context.Context, args []string) error {
 		fs := flag.NewFlagSet("web-owner "+operation, flag.ContinueOnError)
 		cf := app.AddConfigFlags(fs)
@@ -136,9 +137,9 @@ func webOwner(operation string) func(context.Context, []string) error {
 			return err
 		}
 		if operation == "status" {
-			return json.NewEncoder(os.Stdout).Encode(keys)
+			return json.NewEncoder(out).Encode(keys)
 		}
-		fmt.Println("web-owner", operation, "ok")
-		return nil
+		_, err = fmt.Fprintln(out, "web-owner", operation, "ok")
+		return err
 	}
 }
