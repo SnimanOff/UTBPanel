@@ -243,7 +243,7 @@ func (c *codexAccess) connections(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, 401, "login_required", "войдите по passkey")
 		return
 	}
-	a, _, err := c.Store.Lookup(r.Context(), ck.Value)
+	a, _, _, err := c.Store.Lookup(r.Context(), ck.Value)
 	if err != nil {
 		api.WriteError(w, 401, "login_required", "войдите по passkey")
 		return

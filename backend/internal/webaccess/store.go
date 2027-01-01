@@ -175,12 +175,13 @@ func (s *Store) Invite(ctx context.Context, id int64) (string, error) {
 	return token, err
 }
 
-func scanAccess(row interface{ Scan(...any) error }) (Access, error) {
+func scanAccess(row interface{ Scan(...any) error }, extra ...any) (Access, error) {
 	var a Access
 	var bots string
 	var created int64
 	var expires sql.NullInt64
-	if err := row.Scan(&a.ID, &a.Name, &a.Role, &a.AllBots, &bots, &created, &a.CreatedBy, &expires); err != nil {
+	fields := []any{&a.ID, &a.Name, &a.Role, &a.AllBots, &bots, &created, &a.CreatedBy, &expires}
+	if err := row.Scan(append(fields, extra...)...); err != nil {
 		return a, err
 	}
 	if expires.Valid {
@@ -389,8 +390,14 @@ func (s *Store) Poll(ctx context.Context, poll string) (state string, cred store
 	return "approved", cred, nil
 }
 
-// Session creates a session for a passkey and returns its token.
+// Session creates an ordinary session, including for a newly enrolled key.
 func (s *Store) Session(ctx context.Context, credID []byte, accessID int64, ip string, count uint32) (string, error) {
+	return s.newSession(ctx, credID, accessID, ip, count, nil)
+}
+
+// Only loginFinish supplies a public key after a fresh verified assertion.
+// An existing session, a pending enrollment or an OAuth flow cannot opt in.
+func (s *Store) newSession(ctx context.Context, credID []byte, accessID int64, ip string, count uint32, verifiedKey []byte) (string, error) {
 	token := b64.EncodeToString(random(32))
 	now := time.Now()
 	err := s.DB.Tx(ctx, func(tx *sql.Tx) error {
@@ -398,31 +405,48 @@ func (s *Store) Session(ctx context.Context, credID []byte, accessID int64, ip s
 			hash(token), credID, accessID, now.Unix(), now.Add(SessionTTL).Unix()); err != nil {
 			return err
 		}
+		if len(verifiedKey) > 0 {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO web_owner_sessions(token_hash,credential_id)
+    SELECT ?,c.id FROM web_owner_grants g
+    JOIN web_credentials c ON c.id=g.credential_id AND c.access_id=g.access_id
+    JOIN web_access a ON a.id=g.access_id
+    WHERE c.id=? AND c.access_id=? AND c.public_key=? AND c.approved=1
+      AND a.role='full' AND a.all_bots=1 AND (a.expires_at IS NULL OR a.expires_at>unixepoch())`,
+				hash(token), credID, accessID, verifiedKey); err != nil {
+				return err
+			}
+		}
 		_, err := tx.ExecContext(ctx, `UPDATE web_credentials SET last_used = ?, ip = ?, sign_count = MAX(sign_count, ?) WHERE id = ?`, now.Unix(), ip, count, credID)
 		return err
 	})
 	return token, err
 }
 
-// Lookup returns the access of a live session.
-func (s *Store) Lookup(ctx context.Context, token string) (Access, []byte, error) {
-	var id int64
+// Lookup reads the credential, role and login-specific owner marker in one
+// snapshot. A role or grant read for a different session is never reused.
+func (s *Store) Lookup(ctx context.Context, token string) (Access, []byte, bool, error) {
 	var cred []byte
-	err := s.DB.R.QueryRowContext(ctx, `SELECT s.access_id, s.credential_id FROM web_sessions s
-		JOIN web_credentials c ON c.id = s.credential_id AND c.approved = 1
-		WHERE s.token_hash = ? AND s.expires_at > ?`, hash(token), time.Now().Unix()).Scan(&id, &cred)
+	var owner bool
+	a, err := scanAccess(s.DB.R.QueryRowContext(ctx, `
+  SELECT a.id,a.name,a.role,a.all_bots,a.bots,a.created_at,a.created_by,a.expires_at,c.id,
+   EXISTS (SELECT 1 FROM web_owner_sessions os
+    JOIN web_owner_grants g ON g.credential_id=os.credential_id
+    WHERE os.token_hash=s.token_hash AND os.credential_id=c.id AND g.access_id=a.id)
+  FROM web_sessions s
+  JOIN web_credentials c ON c.id=s.credential_id AND c.access_id=s.access_id AND c.approved=1
+  JOIN web_access a ON a.id=s.access_id
+  WHERE s.token_hash=? AND s.expires_at>?`, hash(token), time.Now().Unix()), &cred, &owner)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Access{}, nil, ErrNotFound
+		return Access{}, nil, false, ErrNotFound
 	}
 	if err != nil {
-		return Access{}, nil, err
+		return Access{}, nil, false, err
 	}
-	a, err := s.Get(ctx, id)
-	if err == nil && a.ExpiredAt(time.Now()) {
+	if a.ExpiredAt(time.Now()) {
 		s.EndSession(ctx, token)
-		return a, cred, ErrAccessEnded
+		return a, cred, false, ErrAccessEnded
 	}
-	return a, cred, err
+	return a, cred, owner && a.Role == RoleFull && a.AllBots, nil
 }
 
 // EndSession deletes one session.

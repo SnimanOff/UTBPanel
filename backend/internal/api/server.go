@@ -48,10 +48,16 @@ type Caller struct {
 	Source Source
 	// Scope is nil for gate keys: they see every bot.
 	Scope *Scope
+	// Only a freshly verified, server-designated web session. Never carry
+	// this flag in a serialized caller for deferred or delegated actions.
+	WebOwner bool `json:"-"`
 }
 
-// IsOwner reports whether the caller holds the owner key.
-func (c Caller) IsOwner() bool { return c.Kind == pki.Owner }
+// IsOwner also accepts explicitly granted passkeys on the web listener.
+// A web role, including full, is insufficient on its own.
+func (c Caller) IsOwner() bool {
+	return c.Kind == pki.Owner || (c.Kind == "web" && c.Source == SourceWeb && c.WebOwner && c.Scope != nil && !c.Limited())
+}
 
 // SeesBot reports whether the caller may see bot id.
 func (c Caller) SeesBot(id int64) bool {
@@ -98,6 +104,9 @@ func New(ca *pki.CA, w *store.Writer, log *slog.Logger) *Server {
 	s.Mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) {
 		c := CallerFrom(r.Context())
 		out := map[string]any{"pong": c.Name, "kind": string(c.Kind), "source": string(c.Source), "version": buildinfo.Version, "commit": buildinfo.Commit}
+		if c.Source == SourceWeb && c.IsOwner() {
+			out["owner"] = true
+		}
 		if c.Scope != nil {
 			bots := []int64{}
 			for id := range c.Scope.Bots {

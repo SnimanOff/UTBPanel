@@ -287,7 +287,7 @@ func (s *Service) caller(w http.ResponseWriter, r *http.Request) (api.Caller, bo
 		api.WriteError(w, http.StatusUnauthorized, "login_required", "войдите по passkey")
 		return api.Caller{}, false
 	}
-	a, cred, err := s.Store.Lookup(r.Context(), ck.Value)
+	a, cred, owner, err := s.Store.Lookup(r.Context(), ck.Value)
 	if errors.Is(err, ErrAccessEnded) {
 		api.WriteError(w, http.StatusUnauthorized, "login_required", "срок доступа истёк: попросите владельца продлить его")
 		return api.Caller{}, false
@@ -306,7 +306,7 @@ func (s *Service) caller(w http.ResponseWriter, r *http.Request) (api.Caller, bo
 	}
 	return api.Caller{
 		Identity: pki.Identity{Serial: "web:" + id, Name: "web:" + a.Name, Kind: KindWeb},
-		IP:       clientIP(r), Source: api.SourceWeb, Scope: scope,
+		IP:       clientIP(r), Source: api.SourceWeb, Scope: scope, WebOwner: owner,
 	}, true
 }
 
@@ -509,7 +509,7 @@ func (s *Service) loginFinish(w http.ResponseWriter, r *http.Request) {
 		fail()
 		return
 	}
-	token, err := s.Store.Session(r.Context(), cred.ID, cred.AccessID, clientIP(r), count)
+	token, err := s.Store.newSession(r.Context(), cred.ID, cred.AccessID, clientIP(r), count, cred.PublicKey)
 	if err != nil {
 		api.WriteError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
