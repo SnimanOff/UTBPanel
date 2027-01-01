@@ -1,4 +1,4 @@
-// Invoked only by TestCodexNativeLogin, with a disposable profile and passkey.
+// Invoked only by the local Go tests with a disposable profile and passkey.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -80,6 +80,44 @@ try {
   await page.goto(f.origin+'/')
   await page.getByRole('button',{name:'Войти',exact:true}).click()
   await page.getByRole('button',{name:'Выйти',exact:true}).waitFor()
+  stage = 'owner navigation on a phone'
+  const access = page.getByRole('link',{name:'Доступ',exact:true})
+  const ai = page.getByRole('link',{name:'Нейросети',exact:true})
+  const keys = page.getByRole('link',{name:'Ключи',exact:true})
+  const overflow = () => page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)
+  if (f.full) {
+    await page.setViewportSize({width:360,height:800})
+    if (f.owner) {
+      await access.waitFor()
+      await page.getByText('Владелец',{exact:true}).waitFor()
+      const pos = await ai.boundingBox()
+      assert.ok(pos && pos.x>=0 && pos.x+pos.width<=360,'owner must see the review link without side scrolling')
+      await access.click()
+      await page.getByRole('heading',{name:'Доступ по passkey'}).waitFor()
+      await page.getByPlaceholder(/имя, например/).waitFor()
+      assert.equal(await overflow(),false,'access screen clips on mobile')
+    } else {
+      assert.equal(await access.count(),0)
+      assert.equal(await page.getByText('Владелец',{exact:true}).count(),0)
+    }
+    stage = 'owner key management on a phone'
+    await keys.click()
+    const issue = page.getByRole('button',{name:'Новый ключ'})
+    if (f.owner) await issue.waitFor()
+    else assert.equal(await issue.count(),0)
+    await ai.click()
+    stage = 'owner confirmations on a phone'
+    await page.getByRole('heading',{name:'Нейросети',exact:true}).waitFor()
+    const review = page.getByText('Подтверждения',{exact:true})
+    if (f.owner) await review.waitFor()
+    else {
+      await page.getByText('Менять режимы может владелец ключа.').waitFor()
+      assert.equal(await review.count(),0)
+    }
+    assert.equal(await page.getByText(/Запустите gate/).count(),0,'web instructions must not require Gate')
+    assert.equal(await overflow(),false,'phone page overflows')
+    await page.setViewportSize({width:1100,height:770})
+  } else assert.equal(await access.count(),0)
   stage = 'web connection list before consent'
   await page.getByRole('link',{name:'Codex',exact:true}).click()
   await page.getByRole('heading',{name:'Подключения Codex'}).waitFor()
@@ -134,11 +172,64 @@ try {
   assert.ok(status?.tools?.list_bots && status.tools.get_logs && status.tools.restart && status.tools.deploy_release)
   assert.ok(!status.tools.create_bot && !status.tools.get_audit)
   console.log('native Codex authorized, tools', Object.keys(status.tools).length)
+  stage = 'ephemeral read-only check'
+  const thread = await call('thread/start',{cwd:process.cwd(),ephemeral:true,sandbox:'read-only',approvalPolicy:'on-request'})
+  const read = (tool,args={}) => call('mcpServer/tool/call',{threadId:thread.thread.id,server:'utbpanel_direct',tool,arguments:args})
+  stage = 'read only ping'
+  const ping = await read('ping')
+  assert.ok(!ping.isError, 'ping should succeed')
+  const payload = answer=> (answer.structuredContent ?? JSON.parse(answer.content.find(b=>b.type==='text').text)).result
+  assert.ok('version' in payload(ping) && !('scope' in payload(ping)) && !payload(ping).owner, 'filtered ping')
+  console.log('native ping passed without raw scope')
+  stage = 'read only list'
+  const bots = await read('list_bots')
+  assert.ok(!bots.isError && Array.isArray(payload(bots)) && payload(bots).length===0,'synthetic list')
+  console.log('native list_bots succeeded')
+  if (f.owner) {
+    stage = 'owner login must not authorize the native client to self-confirm'
+    assert.ok(!status.tools.confirm && !status.tools.confirm_action)
+    for (let n=0;n<2;n++) {
+      const queued = await read('stop',{id:22})
+      assert.ok(!queued.isError && queued.structuredContent?.status==='pending','approval required')
+    }
+  }
   stage = 'panel web login and management'
   await page.goto(f.origin+'/')
   await page.getByRole('button',{name:'Войти',exact:true}).click()
   await page.getByRole('link',{name:'Codex',exact:true}).click()
   await page.getByRole('heading',{name:'Подключения Codex'}).waitFor()
+  if (f.owner) {
+    stage = 'owner touch decisions'
+    await page.setViewportSize({width:360,height:800})
+    await ai.click()
+    const accept = page.getByRole('button',{name:'Подтвердить',exact:true})
+    const decline = page.getByRole('button',{name:'Отклонить',exact:true})
+    await accept.nth(1).waitFor()
+    assert.equal(await overflow(),false,'buttons clip on mobile')
+    await shot(page,'owner')
+    await decline.first().click()
+    await page.getByText(/·\s*отклонено/).waitFor()
+    assert.equal(await accept.count(),1)
+    await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true})
+    const touch = async ms => {
+      await accept.scrollIntoViewIfNeeded()
+      const box = await accept.boundingBox()
+      const pt = {x:box.x+box.width/2,y:box.y+box.height/2}
+      assert.ok(pt.x>0 && pt.x<360 && pt.y>0 && pt.y<800)
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[pt]})
+      await new Promise(resolve=>setTimeout(resolve,ms))
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    }
+    await touch(90)
+    await page.waitForTimeout(900)
+    assert.equal(await accept.count(),1,'brief tap must not approve')
+    await touch(1050)
+    await page.getByText(/·\s*выполнено/).waitFor()
+    assert.equal(await accept.count(),0)
+    console.log('owner rejected and confirmed mock requests, tap ignored')
+    await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:false})
+    await page.getByRole('link',{name:'Codex',exact:true}).click()
+  }
   const revoke = page.getByRole('button',{name:'Отозвать',exact:true})
   await revoke.waitFor()
   await shot(page,'connections')
@@ -150,6 +241,14 @@ try {
   await page.getByRole('button',{name:'Подтвердить отзыв'}).click()
   await page.getByText('Нет активных подключений.').waitFor()
   console.log('revoked from the panel')
+  stage = 'post revoke active thread'
+  let blocked
+  try {
+    const again = await read('list_bots')
+    blocked = again.isError===true
+  } catch(e) { blocked = /unauthorized|authorization|login|401|auth.*required|revoked|unauthenticated|access denied/i.test(e.message) }
+  assert.ok(blocked, 'old thread must no longer read list_bots')
+  console.log('revoked thread cannot read bots')
   stage = 'reconnect after revocation'
   await call('config/mcpServer/reload')
   const after = await call('mcpServerStatus/list',{detail:'full',serverName:'utbpanel_direct'})

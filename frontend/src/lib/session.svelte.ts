@@ -4,6 +4,13 @@ import { api, ApiError } from './api/client'
 
 type Scope = { all: boolean; role: 'view' | 'manage' | 'full'; bots: number[] }
 
+export type PanelIdentity = { pong: string; kind: string; source: string; owner?: boolean; scope?: Scope; version?: string; commit?: string }
+
+// Only the panel may attest a browser session. A full role is not sufficient.
+export function isPanelOwner(p?: PanelIdentity): boolean {
+  return p?.kind === 'owner' || (p?.kind === 'web' && p.source === 'web' && p.owner === true && p.scope?.all === true && p.scope.role === 'full')
+}
+
 class Session {
   loaded = $state(false)
   /** The web listener answered "login_required". */
@@ -20,16 +27,15 @@ class Session {
   get limited() {
     return !!this.scope && !(this.scope.all && this.scope.role === 'full')
   }
-  get owner() {
-    return this.kind === 'owner'
-  }
+  owner = $state(false)
   get web() {
     return this.source === 'web'
   }
 
   async load() {
     try {
-      const p = await api.get<{ pong: string; kind: string; source: string; scope?: Scope; version?: string; commit?: string }>('/api/ping')
+      const p = await api.get<PanelIdentity>('/api/ping')
+      this.owner = isPanelOwner(p)
       this.name = p.pong
       this.kind = p.kind
       this.source = p.source
@@ -38,6 +44,7 @@ class Session {
       this.commit = p.commit ?? ''
       this.login = false
     } catch (e) {
+      this.owner = false
       this.login = e instanceof ApiError && e.code === 'login_required'
     } finally {
       this.loaded = true

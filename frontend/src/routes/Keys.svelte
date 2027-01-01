@@ -3,6 +3,7 @@
   // list with last seen and IP, revoke. A child key only sees the list.
   import { api, errorText } from '../lib/api/client'
   import { utc } from '../lib/format'
+  import { isPanelOwner, type PanelIdentity } from '../lib/session.svelte'
   import Box from '../lib/ui/Box.svelte'
   import HoldButton from '../lib/ui/HoldButton.svelte'
 
@@ -23,7 +24,7 @@
 
   let keys = $state<Key[]>([])
   let devices = $state<Device[]>([])
-  let me = $state<{ pong: string; kind: string }>()
+  let me = $state<PanelIdentity>()
   let name = $state('')
   let os = $state('windows')
   const systems = [
@@ -40,7 +41,7 @@
       ;[keys, devices, me] = await Promise.all([
         api.get<Key[]>('/api/keys'),
         api.get<Device[]>('/api/devices'),
-        api.get<{ pong: string; kind: string }>('/api/ping'),
+        api.get<PanelIdentity>('/api/ping'),
       ])
     } catch (e) {
       error = errorText(e)
@@ -52,7 +53,7 @@
     return () => clearInterval(t)
   })
 
-  const owner = $derived(me?.kind === 'owner')
+  const owner = $derived(isPanelOwner(me))
   const active = $derived(keys.filter((k) => k.kind !== 'enrollment' && !k.revoked_at))
   const waiting = $derived(keys.filter((k) => k.kind === 'enrollment' && !k.used_at && !k.revoked_at && (!k.expires_at || new Date(k.expires_at) > new Date())))
   const revoked = $derived(keys.filter((k) => k.kind !== 'enrollment' && k.revoked_at))

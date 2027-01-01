@@ -4,6 +4,8 @@
   // AI waits for: confirmations and secrets.
   import { api, errorText, type Group } from '../lib/api/client'
   import { store } from '../lib/api/stores.svelte'
+  import { isPanelOwner, session, type PanelIdentity } from '../lib/session.svelte'
+  import { link } from '../lib/router.svelte'
   import Box from '../lib/ui/Box.svelte'
   import HoldButton from '../lib/ui/HoldButton.svelte'
   import PendingActions from '../lib/ui/PendingActions.svelte'
@@ -25,7 +27,7 @@
 
   async function load() {
     try {
-      owner = (await api.get<{ kind: string }>('/api/ping')).kind === 'owner'
+      owner = isPanelOwner(await api.get<PanelIdentity>('/api/ping'))
       if (owner) {
         groups = await api.get<Group[]>('/api/mcp/groups')
         draft = Object.fromEntries(groups.map((g) => [g.id, g.mcp_mode])) as Record<number, Mode>
@@ -71,20 +73,24 @@
 {#if owner}
   <Box title="Подтверждения">
     <p class="muted">
-      Опасные действия нейросеть только запрашивает: запрос ждёт здесь, в ленте уведомлений и в окне gate 15 минут.
-      Подтверждение — удержанием кнопки.
+      Проверьте бота и действие. Удерживайте «Подтвердить», чтобы выполнить запрос. Через 15 минут запрос истечёт.
     </p>
     <PendingActions history empty="Запросов нет." />
   </Box>
   <Box title="Запросы секретов">
     <p class="muted">
-      Значения секретов и токены нейросеть не передаёт: она просит, вы вводите здесь или во вкладке «Настройки» бота.
-      Нейросеть видит только состояние. Запрос живёт 24 часа.
+      Введите значение здесь или в настройках бота. Нейросеть видит только состояние запроса. Запрос действует 24 часа.
     </p>
     <SecretRequests empty="Запросов нет." />
   </Box>
 {/if}
 
+{#if session.web}
+  <Box title="Подключение Codex">
+    <p>Прямое соединение по HTTPS сохраняет ограничения ботов и групп. Подтверждать запросы может только владелец в панели.</p>
+    <a href="/codex" use:link>Открыть подключения Codex</a>
+  </Box>
+{:else}
 <div class="cols">
   <Box title="Подключение MCP">
     <p>Запустите gate и скопируйте токен MCP в его меню (значок в трее). Вставьте токен в команду:</p>
@@ -113,6 +119,7 @@
     </p>
   </Box>
 </div>
+{/if}
 
 <Box title="Документация для нейросети">
   <ul class="links">
@@ -127,17 +134,21 @@
       <a href={readme} target="_blank" rel="noreferrer">README</a> — установка и «Как писать бота под панель».
     </li>
   </ul>
-  <p class="muted">Оба файла собираются из описания API и всегда актуальны. С токеном MCP их можно читать через gate.</p>
+  <p class="muted">Список доступных инструментов зависит от способа подключения и ваших прав.</p>
 </Box>
 
 <Box title="Доступ по группам">
   <p class="muted">
-    Выкл — группа недоступна через MCP. Только чтение — просмотр и диагностика. Полный — также изменения; опасные
-    действия требуют подтверждения владельца.
+    «Выкл» закрывает группу для MCP. «Только чтение» разрешает просмотр и диагностику. «Полный» разрешает также изменения.
+    Для опасных действий нужно подтверждение владельца.
   </p>
   <p class="muted">
-    Боты без группы доступны только для чтения. Метрики сервера и аудит — только для чтения. Новый бот создаётся в
-    группе с полным доступом.
+    Боты без группы доступны только для чтения.
+    {#if session.web}
+      Прямое подключение Codex даёт доступ только к разрешённым ботам. Создание ботов и аудит панели недоступны.
+    {:else}
+      Метрики сервера и аудит доступны только для чтения. Новый бот создаётся в группе с полным доступом.
+    {/if}
   </p>
   {#if loaded && !owner}<p>Менять режимы может владелец ключа.</p>
   {:else if owner}

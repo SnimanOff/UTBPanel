@@ -39,6 +39,19 @@ import (
 // with an ephemeral virtual authenticator. No user account, existing browser
 // profile, machine trust-store change, production data or model call.
 func TestCodexNativeLogin(t *testing.T) {
+	exerciseNativeLogin(t, false, false)
+}
+
+func TestWebFullPhone(t *testing.T) {
+	exerciseNativeLogin(t, true, false)
+}
+
+func TestWebOwnerPhone(t *testing.T) {
+	exerciseNativeLogin(t, true, true)
+}
+
+func exerciseNativeLogin(t *testing.T, full, owner bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	must := func(err error) {
@@ -62,6 +75,27 @@ func TestCodexNativeLogin(t *testing.T) {
 	must(err)
 	service.Groups = &bots.Groups{DB: db}
 	service.DB = db
+	var calls atomic.Int32
+	if full {
+		service.Register(a.Mux)
+		_, err = db.W.ExecContext(ctx, "INSERT INTO groups(id,name,mcp_mode) VALUES(2,'Demo','full')")
+		must(err)
+		_, err = db.W.ExecContext(ctx, "INSERT INTO bot_meta(bot_id,group_id) VALUES(22,2)")
+		must(err)
+		for _, path := range []string{"GET /api/secret-requests", "GET /api/keys", "GET /api/devices"} {
+			a.Mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) { api.WriteJSON(w, 200, []any{}) })
+		}
+		a.Mux.HandleFunc("POST /api/bots/{id}/stop", func(w http.ResponseWriter, r *http.Request) {
+			c := api.CallerFrom(r.Context())
+			if !owner || c.Source != api.SourceMCP || c.IsOwner() || r.PathValue("id") != "22" {
+				t.Error("not an ordinary scoped MCP action")
+				w.WriteHeader(403)
+				return
+			}
+			calls.Add(1)
+			w.WriteHeader(204)
+		})
+	}
 	var web http.Handler
 	var exchanges atomic.Int32
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -101,6 +135,7 @@ func TestCodexNativeLogin(t *testing.T) {
 	st := &webaccess.Store{DB: db}
 	listener, err := webaccess.New(st, "localhost", srv.Listener.Addr().String(), a, api.Static(dist), log)
 	must(err)
+	listener.Register(a.Mux)
 	listener.EnableCodex(service)
 	service.RecheckGrant = listener.RecheckGrant
 	web = listener.Handler()
@@ -119,7 +154,11 @@ func TestCodexNativeLogin(t *testing.T) {
 	srv.StartTLS()
 	defer srv.Close()
 
-	user, invite, err := st.Create(ctx, webaccess.Access{Name: "Fixture", Role: webaccess.RoleManage, Bots: []int64{22}})
+	access := webaccess.Access{Name: "Fixture", Role: webaccess.RoleManage, Bots: []int64{22}}
+	if full {
+		access.Role, access.AllBots, access.Bots = webaccess.RoleFull, true, nil
+	}
+	user, invite, err := st.Create(ctx, access)
 	must(err)
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	must(err)
@@ -133,6 +172,10 @@ func TestCodexNativeLogin(t *testing.T) {
 	_, err = st.Enroll(ctx, invite, user.ID, webaccess.Credential{ID: id, PublicKey: public, Alg: -7}, "test", "virtual", "")
 	must(err)
 	must(st.Approve(ctx, id))
+	if owner {
+		_, err = db.W.ExecContext(ctx, "INSERT INTO web_owner_grants (credential_id,access_id,granted_at) VALUES (?,?,unixepoch())", id, user.ID)
+		must(err)
+	}
 
 	for _, dir := range []string{"codex", "tmp", "profile", "local", "roaming"} {
 		must(os.Mkdir(filepath.Join(root, dir), 0700))
@@ -148,7 +191,7 @@ check_for_update_on_startup = false
 enabled = false
 ` + strings.Replace(string(snippet), "https://panel.example:9443", listener.RP.Origin, 1)
 	must(os.WriteFile(filepath.Join(root, "codex", "config.toml"), []byte(config), 0600))
-	input, err := json.Marshal(map[string]any{"origin": listener.RP.Origin, "pin": base64.StdEncoding.EncodeToString(pin[:]), "credential": id, "fixture": fixture})
+	input, err := json.Marshal(map[string]any{"origin": listener.RP.Origin, "pin": base64.StdEncoding.EncodeToString(pin[:]), "credential": id, "fixture": fixture, "full": full, "owner": owner})
 	must(err)
 	codex, err := exec.LookPath("codex")
 	must(err)
@@ -172,6 +215,9 @@ enabled = false
 	cmd.Env = append(cmd.Env, "UTBP_CLI="+codex, "CODEX_CA_CERTIFICATE="+path, "SSL_CERT_FILE="+path,
 		"NO_PROXY=localhost,127.0.0.1,::1", "HTTP_PROXY=http://127.0.0.1:9", "HTTPS_PROXY=http://127.0.0.1:9")
 	must(cmd.Run())
+	if owner && calls.Load() != 1 || !owner && calls.Load() != 0 {
+		t.Fatalf("unexpected executions on the fake bot: %d", calls.Load())
+	}
 	if exchanges.Load() < 2 {
 		t.Fatal("the native client did not refresh")
 	}

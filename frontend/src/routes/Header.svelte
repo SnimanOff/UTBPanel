@@ -50,8 +50,9 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && feedOpen && !adding && closeFeed()} />
 
-<header>
+<header class:phoneOwner={session.web && session.owner}>
   <a class="logo mono" href="/" use:link>TG PANEL</a>
+  {#if session.web && session.owner}<span class="owner">Владелец</span>{/if}
   <div class="grow">
     {#if !session.limited}
       <a class="metrics num" href="/server" use:link title="Сервер">
@@ -140,6 +141,10 @@
     border: 1px solid var(--accent);
     padding: 2px var(--s2);
     white-space: nowrap;
+  }
+  .owner {
+    color: var(--accent-text);
+    font-size: var(--fs-s);
   }
   .grow {
     flex: 1 1 auto;
@@ -255,6 +260,10 @@
     .feed {
       right: var(--s3);
     }
+  }
+  .phoneOwner nav {
+    flex-wrap: wrap;
+    row-gap: 0;
   }
   @media (max-width: 700px) {
     .right {
