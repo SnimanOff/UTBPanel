@@ -78,7 +78,7 @@ func exerciseNativeLogin(t *testing.T, full, owner bool) {
 	var calls atomic.Int32
 	if full {
 		service.Register(a.Mux)
-		_, err = db.W.ExecContext(ctx, "INSERT INTO groups(id,name,mcp_mode) VALUES(2,'Demo','full')")
+		_, err = db.W.ExecContext(ctx, "INSERT INTO groups(id,name,mcp_mode) VALUES(2,'CommunityModeratorsAndSupportTeam','full')")
 		must(err)
 		_, err = db.W.ExecContext(ctx, "INSERT INTO bot_meta(bot_id,group_id) VALUES(22,2)")
 		must(err)
@@ -157,6 +157,7 @@ func exerciseNativeLogin(t *testing.T, full, owner bool) {
 	access := webaccess.Access{Name: "Fixture", Role: webaccess.RoleManage, Bots: []int64{22}}
 	if full {
 		access.Role, access.AllBots, access.Bots = webaccess.RoleFull, true, nil
+		access.Name = "ModeratorUsingAnApprovedPersonalMobilePhone"
 	}
 	user, invite, err := st.Create(ctx, access)
 	must(err)

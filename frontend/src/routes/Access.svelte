@@ -190,6 +190,9 @@
   /* Scoped to this page: a bare global rule pushed down every box after the
      first in the grids of other pages. */
   .stack > :global(.box) + :global(.box) { margin-top: var(--s3); }
+  .stack { overflow-wrap: anywhere; }
+  .stack :global(.box > header), .stack :global(.box > header .actions) { flex-wrap: wrap; }
+  .stack :global(.box > header h2), .stack :global(.box > header .actions) { max-width: 100%; }
   .row { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; margin-bottom: var(--s2); }
   .grow { flex: 1; min-width: 220px; }
   .bots { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); margin: var(--s2) 0; }
@@ -197,7 +200,7 @@
   .cred { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; padding: var(--s2) 0; border-bottom: var(--line); }
   .cred.waiting .code { color: var(--warn); }
   .code { font-size: var(--fs-m); }
-  .device { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .device { max-width: min(280px, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .small { font-size: var(--fs-s); }
   .inline { display: flex; gap: var(--s2); align-items: center; }
   .term { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; padding-bottom: var(--s2); border-bottom: var(--line); }

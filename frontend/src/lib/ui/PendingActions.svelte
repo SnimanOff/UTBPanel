@@ -71,6 +71,7 @@
 
 <style>
   .action {
+    overflow-wrap: anywhere;
     border: var(--line);
     padding: var(--s2);
     margin-bottom: var(--s2);
@@ -113,6 +114,7 @@
   }
   .buttons {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--s2);
     margin-top: var(--s2);
   }

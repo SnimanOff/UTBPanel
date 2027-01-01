@@ -85,6 +85,14 @@ try {
   const ai = page.getByRole('link',{name:'Нейросети',exact:true})
   const keys = page.getByRole('link',{name:'Ключи',exact:true})
   const overflow = () => page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)
+  const clipped = []
+  async function checkLayout(name) {
+    if (await overflow()) {
+      clipped.push(name)
+      console.log('mobile overflow',name)
+      await shot(page,name)
+    }
+  }
   if (f.full) {
     await page.setViewportSize({width:360,height:800})
     if (f.owner) {
@@ -95,7 +103,11 @@ try {
       await access.click()
       await page.getByRole('heading',{name:'Доступ по passkey'}).waitFor()
       await page.getByPlaceholder(/имя, например/).waitFor()
-      assert.equal(await overflow(),false,'access screen clips on mobile')
+      await checkLayout('access360')
+      await page.setViewportSize({width:320,height:680})
+      await shot(page,'access-narrow')
+      await checkLayout('access320')
+      await page.setViewportSize({width:360,height:800})
     } else {
       assert.equal(await access.count(),0)
       assert.equal(await page.getByText('Владелец',{exact:true}).count(),0)
@@ -115,7 +127,22 @@ try {
       assert.equal(await review.count(),0)
     }
     assert.equal(await page.getByText(/Запустите gate/).count(),0,'web instructions must not require Gate')
-    assert.equal(await overflow(),false,'phone page overflows')
+    if (f.owner) {
+      await page.getByRole('combobox',{name:/Режим MCP/}).waitFor()
+      await page.setViewportSize({width:320,height:680})
+      await shot(page,'groups-narrow')
+      await checkLayout('groups320')
+      const modeVisible = await page.getByRole('combobox',{name:/Режим MCP/}).evaluate(el=>{
+        const row = el.closest('tr')
+        const save = row.querySelector('button').getBoundingClientRect()
+        return row.getBoundingClientRect().right <= innerWidth && save.right <= innerWidth && save.left >= 0
+      })
+      if (!modeVisible) {
+        console.log('mobile group controls offscreen')
+        clipped.push('group-controls')
+      }
+    }
+    await checkLayout('phone')
     await page.setViewportSize({width:1100,height:770})
   } else assert.equal(await access.count(),0)
   stage = 'web connection list before consent'
@@ -205,7 +232,11 @@ try {
     const accept = page.getByRole('button',{name:'Подтвердить',exact:true})
     const decline = page.getByRole('button',{name:'Отклонить',exact:true})
     await accept.nth(1).waitFor()
-    assert.equal(await overflow(),false,'buttons clip on mobile')
+    await page.setViewportSize({width:320,height:680})
+    await shot(page,'pending-narrow')
+    await checkLayout('buttons320')
+    await page.setViewportSize({width:360,height:800})
+    await checkLayout('buttons360')
     await shot(page,'owner')
     await decline.first().click()
     await page.getByText(/·\s*отклонено/).waitFor()
@@ -255,6 +286,7 @@ try {
   const ended = after.data.find(s=>s.name==='utbpanel_direct')
   assert.ok(!ended?.tools?.list_bots)
   console.log('no available tools after reconnect')
+  assert.deepEqual(clipped,[],'no mobile layout may overflow')
 } catch(error) {
   console.error(stage,clean(error.message.split('\n')[0]),...errors.slice(-2))
   if (stage==='headless browser') console.error(error.message.split('\n').filter(l=>l.includes('[err]')||l.includes('exitCode=')||l.includes('failed')).slice(-6).map(clean).join('\n'))

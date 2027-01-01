@@ -188,6 +188,15 @@
   }
   td {
     vertical-align: middle;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 700px) {
+    table, tbody, tr, td { display: block; }
+    thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    tr { border-top: var(--line); padding-block: var(--s2); }
+    td { padding: var(--s1) 0; }
+    td:first-child { font-weight: bold; }
+    td select, td :global(button) { width: 100%; min-height: 40px; }
   }
   .cols {
     display: grid;
