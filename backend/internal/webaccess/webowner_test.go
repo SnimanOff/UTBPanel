@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func ownerFixture(t *testing.T) *loginFixture {
@@ -195,4 +196,37 @@ func TestWebOwnerSessionEnds(t *testing.T) {
 	if w := request(f.h, "GET", "/api/access", "", "Cookie", active); w.Code != 401 {
 		t.Fatal("removed key accepted")
 	}
+}
+
+func TestWebOwnerTermAndKeyChanges(t *testing.T) {
+	f := ownerFixture(t)
+	f.setPhoneOwner(t, true)
+	ck := f.ownerCookie(t)
+	set := func(term *time.Time) {
+		t.Helper()
+		if err := f.Store.SetExpiry(t.Context(), f.access.ID, term); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(nil)
+	f.expectOwner(t, ck, true)
+	set(Until(1))
+	f.expectOwner(t, ck, false)
+	set(nil)
+	f.expectOwner(t, f.ownerCookie(t), false)
+	f.setPhoneOwner(t, true)
+	ck = f.ownerCookie(t)
+	past := time.Now().Add(-time.Hour)
+	set(&past)
+	if w := request(f.h, "GET", "/api/access", "", "Cookie", ck); w.Code != 401 {
+		t.Fatal("expired owner admitted")
+	}
+	set(nil)
+	f.expectOwner(t, f.ownerCookie(t), false)
+	f.setPhoneOwner(t, true)
+	ck = f.ownerCookie(t)
+	if _, err := f.Store.DB.W.Exec("UPDATE web_credentials SET public_key=? WHERE id=?", random(32), f.cred.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.expectOwner(t, ck, false)
 }

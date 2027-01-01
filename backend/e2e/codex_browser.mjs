@@ -103,6 +103,10 @@ try {
       await access.click()
       await page.getByRole('heading',{name:'Доступ по passkey'}).waitFor()
       await page.getByPlaceholder(/имя, например/).waitFor()
+      stage = 'owner scope and expiry disclosure'
+      await page.getByText(/Изменение срока.*снимает права владельца/).waitFor()
+      assert.equal(await page.getByText(/как дочерний ключ/).count(),0)
+      stage = 'owner access layout'
       await checkLayout('access360')
       await page.setViewportSize({width:320,height:680})
       await shot(page,'access-narrow')

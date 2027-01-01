@@ -51,7 +51,7 @@
     return () => clearInterval(t)
   })
 
-  const roles = { view: 'Просмотр', manage: 'Управление', full: 'Все права (как дочерний ключ)' }
+  const roles = { view: 'Просмотр', manage: 'Управление', full: 'Все права' }
   const botName = (id: number) => store.byId(id)?.name ?? `#${id}`
 
   async function invite() {
@@ -94,8 +94,12 @@
 
 <h1>Доступ по passkey</h1>
 <p class="muted">
-  Вход с телефона без gate: Face ID или отпечаток. Можно дать человеку только нужных ботов.
-  {#if data?.enabled}Адрес: <span class="mono">{data.url}</span>{/if}
+  Для входа с телефона используйте ключ доступа. Можно выбрать доступных ботов для каждого человека.
+  {#if data?.enabled}<span class="mono url">{data.url}</span>{/if}
+</p>
+<p class="muted">
+  Роль «Все права» открывает доступ ко всем ботам. Владелец назначается отдельно для конкретного ключа на сервере.
+  Изменение срока доступа снимает права владельца со всех ключей этой записи.
 </p>
 {#if data && !data.enabled}
   <p class="danger">Нужен домен: задайте DOMAIN в .env и откройте порт 9443. Без домена и сертификата Let's Encrypt телефоны не создают passkey.</p>
