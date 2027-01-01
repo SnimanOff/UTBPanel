@@ -135,8 +135,8 @@ func webKeyCommand(command string, out io.Writer) func(context.Context, []string
 				return err
 			}
 			switch command {
-			case "web-role manage":
-				return enableManagement(ctx, tx, keys, *pin)
+			case "web-role manage", "web-role full":
+				return promoteWebRole(ctx, tx, keys, *pin, strings.TrimPrefix(command, "web-role "))
 			case "web-owner grant", "web-owner revoke":
 				return changeOwner(ctx, tx, keys, strings.TrimPrefix(command, "web-owner "), *pin)
 			default:

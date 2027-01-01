@@ -27,6 +27,7 @@ func panelCommands(out io.Writer) []app.Command {
 		{Name: "web-owner grant", Usage: "--name <web access> --fingerprint <sha256>: grant after fresh sign-in", Run: webKeyCommand("web-owner grant", out)},
 		{Name: "web-owner revoke", Usage: "--name <web access> --fingerprint <sha256>: remove owner access", Run: webKeyCommand("web-owner revoke", out)},
 		{Name: "web-role manage", Usage: "--name <web access> --fingerprint <sha256>: change a single-key viewer to manager for the same bots", Run: webKeyCommand("web-role manage", out)},
+		{Name: "web-role full", Usage: "--name <web access> --fingerprint <sha256>: grant full web access to a single-key manager of all bots, without ownership", Run: webKeyCommand("web-role full", out)},
 		{Name: "devices list", Usage: "list devices waiting for approval", Run: devicesList},
 		{Name: "devices approve", Usage: "<id>: approve after comparing the code", Run: devicesApprove},
 	}
