@@ -42,6 +42,16 @@ async function home(t, role, rows, { all = true, width = 1280, collapsed = false
       scope: { role, all, bots: all ? [] : rows.map(b => b.id) }
     })
     if (pathname === '/api/bots') return json(rows)
+    const details = /^\/api\/bots\/(\d+)(\/metrics)?$/.exec(pathname)
+    if (details) {
+      const row = rows.find(b => b.id === Number(details[1]))
+      if (!row) return json({ error:{ code:'not_found', message:'Нет такого бота' } }, 404)
+      if (!details[2]) return json(row)
+      return json({
+        series: { period:'24h', step:60, points:[], totals:{}, p50:12, p95:23, p99:32, uniques:{ dau:7 }, deploys:[] },
+        users: { total:35, d7:0.2 }, flags:[],
+      })
+    }
     if (pathname === '/api/groups' && role === 'full' && !missingGroups) return json(groups)
     if (pathname === '/api/live') return route.fulfill({ status: 204 })
     if (pathname === '/api/panics/summary' && role === 'full') return json({})
@@ -85,6 +95,9 @@ test('view: all twelve grouped bots are visible, searchable and read-only', asyn
   assert.equal(await cards.count(), 1)
   await cards.getByRole('link').press('Enter')
   assert.equal(new URL(page.url()).pathname, '/bots/12')
+  await page.getByRole('heading', { name:'Помощник 12', exact:true }).waitFor()
+  await page.getByText('35 / 7', { exact:true }).waitFor()
+  assert.equal(await page.getByText('23 мс', { exact:true }).count(), 1)
 })
 
 test('manage: mixed groups and ungrouped bots are reachable on mobile', async t => {
